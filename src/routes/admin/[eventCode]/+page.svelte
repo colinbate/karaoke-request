@@ -640,9 +640,12 @@
 										<button
 											type="button"
 											onclick={() => selectManualListSong(item)}
-											class="block w-full rounded px-2 py-1.5 text-left hover:bg-gray-800"
+											class="flex flex-col w-full rounded px-2 py-1.5 text-left hover:bg-gray-800"
 										>
+										<span class="flex justify-between">
 											<span class="block truncate text-sm font-medium">{item.label}</span>
+											<span class="text-sm font-medium text-gray-500">{i}</span>
+										</span>
 											{#if item.detail}
 												<span class="block truncate text-xs text-gray-500">{item.detail}</span>
 											{/if}

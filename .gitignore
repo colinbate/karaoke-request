@@ -29,3 +29,4 @@ vite.config.ts.timestamp-*
 !.dev.vars.example
 
 private/
+pnpm-workspace.yaml
