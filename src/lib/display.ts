@@ -11,10 +11,20 @@ export type DisplayUpNext = {
 	randomLabel?: string;
 };
 
+export type DisplaySongList = {
+	listId: number;
+	title: string;
+	songs: {
+		title: string;
+		artist: string;
+	}[];
+};
+
 export type DisplayState = {
 	eventCode: string;
 	mode: DisplayMode;
 	upNext: DisplayUpNext | null;
+	songList: DisplaySongList | null;
 	showRequestUrl: boolean;
 	requestUrl: string;
 	showQr: boolean;
@@ -56,6 +66,7 @@ export function createDisplayState(eventCode: string, requestUrl: string): Displ
 		eventCode,
 		mode: 'idle',
 		upNext: null,
+		songList: null,
 		showRequestUrl: true,
 		requestUrl,
 		showQr: false,
@@ -77,6 +88,9 @@ export function isDisplayState(value: unknown): value is DisplayState {
 		typeof state.eventCode === 'string' &&
 		typeof state.mode === 'string' &&
 		(state.upNext === null || typeof state.upNext === 'object') &&
+		(state.songList === undefined ||
+			state.songList === null ||
+			typeof state.songList === 'object') &&
 		typeof state.showRequestUrl === 'boolean' &&
 		typeof state.showQr === 'boolean' &&
 		(state.showLogo === undefined || typeof state.showLogo === 'boolean') &&
