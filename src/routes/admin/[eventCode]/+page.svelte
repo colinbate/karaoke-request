@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import type { PageData, PageProps } from './$types';
+	import { createQueuePoller } from '$lib/queue-poller';
 	import EventStatus from '$lib/comp/event-status.svelte';
 	import { S, type Song } from '$lib/types';
 	import { randomListBadgeLabel, type RandomListItem } from '$lib/random-lists';
@@ -28,7 +30,33 @@
 		X,
 	} from '@lucide/svelte';
 
-	let { data } = $props();
+	let { data }: PageProps = $props();
+	let queueStale = $state(false);
+	let actionError = $state('');
+	let queuePoller: ReturnType<typeof createQueuePoller<PageData>> | undefined;
+
+	const enhanceQueue: SubmitFunction = ({ action }) => {
+		actionError = '';
+		return async ({ result, update }) => {
+			if (result.type === 'error') {
+				actionError = 'Could not confirm that change. Check the queue before trying again.';
+				await queuePoller?.refresh();
+				return;
+			}
+			if (result.type === 'failure' || (result.type === 'success' && result.data?.error)) {
+				actionError =
+					typeof result.data?.error === 'string'
+						? result.data.error
+						: 'Could not save that change.';
+				return;
+			}
+			await update({ invalidateAll: false, reset: false });
+			if (result.type === 'success') {
+				if (action.searchParams.has('/manualRequest')) resetManualRequest();
+				await queuePoller?.refresh();
+			}
+		};
+	};
 
 	type ManualSong = {
 		title: string;
@@ -113,15 +141,24 @@
 			.catch((err: unknown) => console.error(err));
 
 		channel = new BroadcastChannel(DISPLAY_CHANNEL_NAME);
-		const interval = setInterval(() => {
-			invalidateAll();
-		}, 5000);
+		queuePoller = createQueuePoller<PageData>({
+			url: () => resolve(`/admin/${data.eventinfo.code}/queue`),
+			onData: (next) => {
+				if (next.eventinfo.code === data.eventinfo.code) data = next;
+			},
+			onStale: (stale) => (queueStale = stale),
+			isActive: () => !document.hidden,
+		});
 
 		return () => {
-			clearInterval(interval);
+			queuePoller?.stop();
 			channel?.close();
 		};
 	});
+
+	function resumeQueue() {
+		if (!document.hidden) void queuePoller?.refresh();
+	}
 
 	function formatTime(dateStr: string) {
 		const date = new Date(dateStr);
@@ -337,6 +374,9 @@
 	}
 </script>
 
+<svelte:window ononline={resumeQueue} />
+<svelte:document onvisibilitychange={resumeQueue} />
+
 <svelte:head>
 	<title>{data.eventinfo.name} - KJ Queue</title>
 </svelte:head>
@@ -362,6 +402,14 @@
 				Lists
 			</button>
 		</div>
+		{#if queueStale}
+			<p role="status" class="mt-2 text-sm text-amber-300">
+				Queue updates interrupted. Showing the last loaded queue; retrying automatically.
+			</p>
+		{/if}
+		{#if actionError}
+			<p role="alert" class="mt-2 text-sm text-red-300">{actionError}</p>
+		{/if}
 	</header>
 
 	<dialog
@@ -393,7 +441,11 @@
 
 			<div class="space-y-2">
 				{#each data.randomLists as list (list.id)}
-					<form method="POST" action={list.active ? '?/unlinkList' : '?/linkList'} use:enhance>
+					<form
+						method="POST"
+						action={list.active ? '?/unlinkList' : '?/linkList'}
+						use:enhance={enhanceQueue}
+					>
 						<input type="hidden" name="listId" value={list.id} />
 						<button
 							type="submit"
@@ -601,19 +653,7 @@
 
 		{#if manualFormOpen}
 			<section class="mb-6 rounded-lg border border-gray-800 bg-gray-900/70 p-3">
-				<form
-					method="POST"
-					action="?/manualRequest"
-					use:enhance={() => {
-						return async ({ result, update }) => {
-							await update();
-							if (result.type === 'success') {
-								resetManualRequest();
-							}
-						};
-					}}
-					class="space-y-3"
-				>
+				<form method="POST" action="?/manualRequest" use:enhance={enhanceQueue} class="space-y-3">
 					<input type="hidden" name="title" value={manualTitle} />
 					<input type="hidden" name="artist" value={manualArtist} />
 
@@ -811,7 +851,12 @@
 							>
 								<ListStart class="size-5" />
 							</button>
-							<form method="POST" action="?/updateStatus" use:enhance class="w-8 min-w-0">
+							<form
+								method="POST"
+								action="?/updateStatus"
+								use:enhance={enhanceQueue}
+								class="w-8 min-w-0"
+							>
 								<input type="hidden" name="status" value="done" />
 								<button
 									type="submit"
@@ -866,7 +911,7 @@
 									</div>
 									<div class="truncate text-xs text-gray-500">{req.artist} · {req.name}</div>
 								</div>
-								<form method="POST" action="?/updateStatus" use:enhance>
+								<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
 									<input type="hidden" name="status" value="pending" />
 									<button
 										type="submit"
