@@ -38,6 +38,7 @@ export type DisplayState = {
 export type DisplayPatch = Partial<DisplayState>;
 
 export type DisplayMessage =
+	| { type: 'display:colors'; eventCode: string; colors: DisplayColors; at: number }
 	| {
 			type: 'display:patch';
 			eventCode: string;
@@ -112,6 +113,8 @@ export function isDisplayMessage(value: unknown): value is DisplayMessage {
 		return false;
 	}
 
+	if (message.type === 'display:colors') return isDisplayColors(message.colors);
+
 	if (message.type === 'display:patch') {
 		return !!message.patch && typeof message.patch === 'object';
 	}
@@ -125,4 +128,23 @@ export function isDisplayMessage(value: unknown): value is DisplayMessage {
 	}
 
 	return false;
+}
+
+export type DisplayColors = [string, string, string];
+export const defaultDisplayColors: DisplayColors = ['#783cff', '#c8c800', '#ff7800'];
+
+export function isDisplayColors(value: unknown): value is DisplayColors {
+	return (
+		Array.isArray(value) &&
+		value.length === 3 &&
+		value.every((color) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color))
+	);
+}
+
+export function displayBackground([left, right, bottom]: DisplayColors) {
+	return `linear-gradient(115deg,rgba(255,255,255,0.04),transparent 34%),
+		radial-gradient(circle at 18% 16%, ${left}3d, transparent 44%),
+		radial-gradient(circle at 82% 28%, ${right}30, transparent 42%),
+		radial-gradient(circle at 42% 95%, ${bottom}38, transparent 46%),
+		#05050a`;
 }

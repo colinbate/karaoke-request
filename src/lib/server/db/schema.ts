@@ -1,11 +1,13 @@
 import { primaryKey, sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
+import type { DisplayColors } from '$lib/display';
 import type { EventStatus } from '$lib/statuses';
 
 export const events = sqliteTable('events', {
 	id: integer('id').primaryKey(),
 	code: text('code').notNull().unique(),
 	name: text('name').notNull(),
+	displayColors: text('display_colors', { mode: 'json' }).$type<DisplayColors>(),
 	status: text('status').notNull().default('upcoming').$type<EventStatus>(),
 	eventDate: text('event_date')
 		.notNull()

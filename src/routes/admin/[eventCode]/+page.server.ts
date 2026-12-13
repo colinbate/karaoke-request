@@ -1,3 +1,4 @@
+import { isDisplayColors } from '$lib/display';
 import type { PageServerLoad, Actions } from './$types';
 import {
 	eventFeaturedLists,
@@ -15,6 +16,21 @@ export const load: PageServerLoad = ({ locals, params, url }) =>
 	getQueueData(locals.db, params.eventCode, url);
 
 export const actions: Actions = {
+	saveDisplayColors: async ({ request, locals, params }) => {
+		const { eventCode } = params;
+		const colors = (await request.formData()).getAll('color');
+		if (!CODE_REGEX.test(eventCode) || !isDisplayColors(colors)) {
+			return fail(400, { error: 'Choose three valid display colors.' });
+		}
+		const [saved] = await locals.db
+			.update(events)
+			.set({ displayColors: colors })
+			.where(eq(events.code, eventCode))
+			.returning({ code: events.code });
+		if (!saved) return fail(404, { error: 'Event not found.' });
+		return { success: true };
+	},
+
 	manualRequest: async ({ request, locals, params }) => {
 		const eventCode = params.eventCode;
 		const formData = await request.formData();

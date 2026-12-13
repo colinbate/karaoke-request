@@ -4,6 +4,8 @@
 	import type { PageProps } from './$types';
 	import {
 		DISPLAY_CHANNEL_NAME,
+		defaultDisplayColors,
+		displayBackground,
 		createDisplayState,
 		displayStateKey,
 		isDisplayMessage,
@@ -15,6 +17,7 @@
 
 	let { data }: PageProps = $props();
 
+	let colors = $derived(data.displayColors ?? defaultDisplayColors);
 	const fallbackState = $derived(createDisplayState(data.eventCode, data.requestUrl));
 	let storedState = $state<DisplayState | null>(null);
 	let qrCode = $state('');
@@ -94,6 +97,11 @@
 				return;
 			}
 
+			if (message.type === 'display:colors') {
+				colors = message.colors;
+				return;
+			}
+
 			if (message.type === 'display:sync') {
 				applyState(message.state);
 				return;
@@ -117,15 +125,8 @@
 
 <main
 	class="relative h-dvh overflow-hidden bg-[#05050a] text-white"
-	style:background={`radial-gradient(circle at 18% 16%, rgba(120, 60, 255, 0.24), transparent 44%),
-		radial-gradient(circle at 82% 28%, rgba(200, 200, 0, 0.19), transparent 42%),
-		radial-gradient(circle at 42% 95%, rgba(255, 120, 0, 0.22), transparent 46%),
-		#05050a`}
+	style:background={displayBackground(colors)}
 >
-	<div
-		class="absolute inset-0 bg-[linear-gradient(115deg,rgba(255,255,255,0.04),transparent_34%)]"
-	></div>
-
 	{#if displayState.songList}
 		{#key displayState.songList.listId}
 			<section

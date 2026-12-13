@@ -18,6 +18,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	return {
 		eventCode,
 		eventName: eventinfo.name,
+		displayColors: eventinfo.displayColors,
 		requestUrl: new URL(`/event/${eventCode}`, url).toString(),
 	};
 };

@@ -10,6 +10,10 @@
 	import { randomListBadgeLabel, type RandomListItem } from '$lib/random-lists';
 	import {
 		DISPLAY_CHANNEL_NAME,
+		defaultDisplayColors,
+		displayBackground,
+		type DisplayColors,
+		type DisplayMessage,
 		createDisplayState,
 		displayStateKey,
 		isDisplayState,
@@ -24,6 +28,7 @@
 		Image as ImageIcon,
 		ListMusic,
 		ListStart,
+		Palette,
 		Plus,
 		RefreshCw,
 		SquareArrowOutUpRight,
@@ -32,6 +37,43 @@
 
 	let { data }: PageProps = $props();
 	let queueStale = $state(false);
+	let colorDialog: HTMLDialogElement;
+	let draftColors = $state<DisplayColors>([...defaultDisplayColors]);
+	let savingColors = $state(false);
+	let colorError = $state('');
+
+	function openColors() {
+		draftColors = [...(data.eventinfo.displayColors ?? defaultDisplayColors)];
+		colorError = '';
+		colorDialog.showModal();
+	}
+
+	function sendColors(colors: DisplayColors) {
+		channel?.postMessage({
+			type: 'display:colors',
+			eventCode: data.eventinfo.code,
+			colors: [...colors],
+			at: Date.now(),
+		} satisfies DisplayMessage);
+	}
+
+	const saveColors: SubmitFunction = () => {
+		savingColors = true;
+		colorError = '';
+		const colors: DisplayColors = [...draftColors];
+		return async ({ result }) => {
+			savingColors = false;
+			if (result.type !== 'success') {
+				colorError = 'Could not save display colors. Please try again.';
+				return;
+			}
+			data = { ...data, eventinfo: { ...data.eventinfo, displayColors: colors } };
+			sendColors(colors);
+			colorDialog.close();
+			await queuePoller?.refresh();
+		};
+	};
+
 	let actionError = $state('');
 	let queuePoller: ReturnType<typeof createQueuePoller<PageData>> | undefined;
 
@@ -356,6 +398,7 @@
 	}
 
 	function syncDisplay() {
+		sendColors(data.eventinfo.displayColors ?? defaultDisplayColors);
 		const at = Date.now();
 		const nextState = {
 			...displayState,
@@ -519,13 +562,77 @@
 		</div>
 	</dialog>
 
+	<dialog
+		bind:this={colorDialog}
+		aria-labelledby="colors-heading"
+		class="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-gray-700 bg-gray-900 p-5 text-gray-100 backdrop:bg-black/60"
+		oncancel={(event) => {
+			if (savingColors) event.preventDefault();
+		}}
+	>
+		<form method="POST" action="?/saveDisplayColors" use:enhance={saveColors}>
+			<fieldset disabled={savingColors} class="space-y-4">
+				<legend id="colors-heading" class="mb-4 text-lg font-semibold">Display highlights</legend>
+				<div
+					class="aspect-video rounded-lg border border-white/10"
+					style:background={displayBackground(draftColors)}
+				></div>
+				<div class="grid grid-cols-3 gap-3">
+					{#each ['Top left', 'Top right', 'Bottom'] as label, i (label)}
+						<label class="text-sm text-gray-300"
+							>{label}
+							<input
+								type="color"
+								name="color"
+								bind:value={draftColors[i]}
+								class="mt-1 block h-11 w-full cursor-pointer rounded border border-gray-600 bg-gray-800 p-1"
+							/>
+						</label>
+					{/each}
+				</div>
+				<div class="flex gap-2 text-sm">
+					<button
+						type="button"
+						class="rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
+						onclick={() => (draftColors = [...defaultDisplayColors])}>Restore defaults</button
+					>
+					<button
+						type="button"
+						class="rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
+						onclick={() => (draftColors = ['#ff243c', '#00cd68', '#ffca43'])}>Christmas</button
+					>
+				</div>
+				{#if colorError}<p role="alert" class="text-sm text-red-300">{colorError}</p>{/if}
+				<div class="flex justify-end gap-2 border-t border-gray-800 pt-4">
+					<button
+						type="button"
+						class="rounded px-3 py-2 hover:bg-gray-800"
+						onclick={() => colorDialog.close()}>Cancel</button
+					>
+					<button
+						class="rounded bg-purple-700 px-4 py-2 font-medium hover:bg-purple-600 disabled:opacity-60"
+						>{savingColors ? 'Saving…' : 'Save colors'}</button
+					>
+				</div>
+			</fieldset>
+		</form>
+	</dialog>
+
 	<section class="shrink-0 space-y-3 border-b border-gray-800 bg-gray-950/95 px-4 py-3">
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
 				<div class="text-xs tracking-wide text-purple-300 uppercase">Display</div>
 			</div>
 
-			<div class="flex gap-2">
+			<div class="flex flex-wrap justify-end gap-2">
+				<button
+					type="button"
+					onclick={openColors}
+					aria-label="Display highlight colors"
+					title="Display highlight colors"
+					class="grid place-items-center rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
+					><Palette class="size-5" /></button
+				>
 				<button
 					type="button"
 					onclick={toggleQr}
