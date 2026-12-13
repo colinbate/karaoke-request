@@ -1,7 +1,7 @@
 export const DISPLAY_CHANNEL_NAME = 'karaoke-display';
 export const DISPLAY_STATE_KEY = 'karaoke-display-state';
 
-export type DisplayMode = 'idle' | 'singing' | 'betweenSongs' | 'break';
+export type DisplayMode = 'idle' | 'promotion' | 'break';
 
 export type DisplayUpNext = {
 	requestId?: number;
@@ -23,6 +23,7 @@ export type DisplaySongList = {
 export type DisplayState = {
 	eventCode: string;
 	mode: DisplayMode;
+	intermissionRevision?: number;
 	upNext: DisplayUpNext | null;
 	songList: DisplaySongList | null;
 	showRequestUrl: boolean;
@@ -57,6 +58,11 @@ export type DisplayMessage =
 			durationMs: number;
 			at: number;
 	  };
+
+// Full-screen slides temporarily cover the current playlist or edge layout.
+export function toggleSlide(current: DisplayMode, slide: 'promotion' | 'break'): DisplayPatch {
+	return { mode: current === slide ? 'idle' : slide };
+}
 
 export function displayStateKey(eventCode: string) {
 	return `${DISPLAY_STATE_KEY}:${eventCode}`;

@@ -10,6 +10,7 @@
 	import { randomListBadgeLabel, type RandomListItem } from '$lib/random-lists';
 	import {
 		DISPLAY_CHANNEL_NAME,
+		toggleSlide,
 		defaultDisplayColors,
 		displayBackground,
 		type DisplayColors,
@@ -23,6 +24,7 @@
 	} from '$lib/display';
 	import SingerRotation from './singer-rotation.svelte';
 	import PendingQueue from './pending-queue.svelte';
+	import IntermissionSettings from './intermission-settings.svelte';
 	import BackgroundMusic from './background-music.svelte';
 	import CopyText from './copy-text.svelte';
 	import {
@@ -119,6 +121,10 @@
 	let completedOpen = $state(false);
 	let selectedManualListId = $state<number | null>(null);
 	let displayListMenuOpen = $state(false);
+	const slides = [
+		{ mode: 'promotion', label: 'QR promo' },
+		{ mode: 'break', label: 'Intermission' },
+	] as const;
 	let listsDialog = $state<HTMLDialogElement>();
 
 	const displayState = $derived(storedDisplayState ?? fallbackDisplayState);
@@ -371,6 +377,7 @@
 		}
 
 		publishDisplayPatch({
+			mode: 'idle',
 			songList: {
 				listId: list.id,
 				title: list.title,
@@ -387,6 +394,10 @@
 
 	function toggleSongListControl() {
 		if (displayState.songList) {
+			if (displayState.mode === 'promotion' || displayState.mode === 'break') {
+				publishDisplayPatch({ mode: 'idle' });
+				return;
+			}
 			clearSongList();
 			return;
 		}
@@ -673,64 +684,6 @@
 				>
 					<ImageIcon class="size-5" />
 				</button>
-				<div class="relative z-40">
-					<button
-						type="button"
-						onclick={toggleSongListControl}
-						aria-label={displayState.songList
-							? `Hide song list: ${displayState.songList.title}`
-							: 'Choose a song list to display'}
-						aria-expanded={displayListMenuOpen}
-						title={displayState.songList
-							? `Hide ${displayState.songList.title}`
-							: 'Show a song list'}
-						class={[
-							'grid place-items-center rounded px-3 py-2 text-sm font-medium',
-							displayState.songList
-								? 'bg-amber-600 text-white hover:bg-amber-500'
-								: displayListMenuOpen
-									? 'bg-gray-700 text-white'
-									: 'bg-gray-800 hover:bg-gray-700',
-						]}
-					>
-						<ListMusic class="size-5" />
-					</button>
-
-					{#if displayListMenuOpen}
-						<button
-							type="button"
-							aria-label="Close song list menu"
-							class="fixed inset-0 z-[-1] cursor-default"
-							onclick={() => (displayListMenuOpen = false)}
-						></button>
-						<div
-							class="absolute top-full right-0 mt-2 w-64 overflow-hidden rounded-lg border border-gray-700 bg-gray-950 shadow-xl shadow-black/50"
-						>
-							<div class="border-b border-gray-800 px-3 py-2">
-								<div class="text-xs font-medium text-gray-200">Show song inspiration</div>
-								<div class="text-[0.7rem] text-gray-500">Choose an event list</div>
-							</div>
-							<div class="max-h-56 overflow-y-auto p-1">
-								{#each data.adminSongLists as list (list.id)}
-									<button
-										type="button"
-										onclick={() => showSongList(list.id)}
-										class="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-gray-800"
-									>
-										<span class="truncate">{list.title}</span>
-										<span class="shrink-0 text-xs text-gray-500">
-											{Math.min(list.items.length, 20)}
-										</span>
-									</button>
-								{:else}
-									<div class="px-3 py-4 text-center text-xs text-gray-500">
-										Assign a song list to this event first.
-									</div>
-								{/each}
-							</div>
-						</div>
-					{/if}
-				</div>
 				<button
 					type="button"
 					onclick={toggleRequestUrl}
@@ -755,6 +708,89 @@
 				>
 					<SquareArrowOutUpRight class="size-5" />
 				</a>
+			</div>
+		</div>
+
+		<div class="flex flex-wrap items-center justify-end gap-2">
+			<span class="mr-auto text-xs text-gray-400">Full screen</span>
+			{#each slides as slide (slide.mode)}
+				{@const active = displayState.mode === slide.mode}
+				<button
+					type="button"
+					aria-pressed={active}
+					title={active ? 'Return to previous layout' : slide.label}
+					class={[
+						'flex items-center gap-1 rounded px-3 py-2 text-sm font-medium',
+						active ? 'bg-purple-700 hover:bg-purple-600' : 'bg-gray-800 hover:bg-gray-700',
+					]}
+					onclick={() => publishDisplayPatch(toggleSlide(displayState.mode, slide.mode))}
+				>
+					{#if active}<X class="size-4" />{/if}
+					{slide.label}
+				</button>
+			{/each}
+			<IntermissionSettings
+				eventCode={data.eventinfo.code}
+				colors={data.eventinfo.displayColors}
+				onChange={() => publishDisplayPatch({ intermissionRevision: Date.now() })}
+			/>
+			<div class="relative z-40">
+				<button
+					type="button"
+					onclick={toggleSongListControl}
+					aria-label={displayState.mode === 'idle' && displayState.songList
+						? `Hide song list: ${displayState.songList.title}`
+						: 'Choose a song list to display'}
+					aria-expanded={displayListMenuOpen}
+					title={displayState.mode === 'idle' && displayState.songList
+						? `Hide ${displayState.songList.title}`
+						: 'Show a song list'}
+					class={[
+						'grid place-items-center rounded px-3 py-2 text-sm font-medium',
+						displayState.mode === 'idle' && displayState.songList
+							? 'bg-amber-600 text-white hover:bg-amber-500'
+							: displayListMenuOpen
+								? 'bg-gray-700 text-white'
+								: 'bg-gray-800 hover:bg-gray-700',
+					]}
+				>
+					<ListMusic class="size-5" />
+				</button>
+
+				{#if displayListMenuOpen}
+					<button
+						type="button"
+						aria-label="Close song list menu"
+						class="fixed inset-0 z-[-1] cursor-default"
+						onclick={() => (displayListMenuOpen = false)}
+					></button>
+					<div
+						class="absolute top-full right-0 mt-2 w-64 overflow-hidden rounded-lg border border-gray-700 bg-gray-950 shadow-xl shadow-black/50"
+					>
+						<div class="border-b border-gray-800 px-3 py-2">
+							<div class="text-xs font-medium text-gray-200">Show song inspiration</div>
+							<div class="text-[0.7rem] text-gray-500">Choose an event list</div>
+						</div>
+						<div class="max-h-56 overflow-y-auto p-1">
+							{#each data.adminSongLists as list (list.id)}
+								<button
+									type="button"
+									onclick={() => showSongList(list.id)}
+									class="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-gray-800"
+								>
+									<span class="truncate">{list.title}</span>
+									<span class="shrink-0 text-xs text-gray-500">
+										{Math.min(list.items.length, 20)}
+									</span>
+								</button>
+							{:else}
+								<div class="px-3 py-4 text-center text-xs text-gray-500">
+									Assign a song list to this event first.
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
 			</div>
 		</div>
 

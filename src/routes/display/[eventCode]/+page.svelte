@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Promotion from './promotion.svelte';
+	import IntermissionSlide from '$lib/comp/intermission-slide.svelte';
 	import QRCode from 'qrcode';
 	import { onMount } from 'svelte';
 	import type { PageProps } from './$types';
@@ -23,7 +25,8 @@
 	let qrCode = $state('');
 
 	const displayState = $derived(storedState ?? fallbackState);
-	const requestLabel = $derived(displayState.requestUrl.replace(/^https?:\/\//, ''));
+	const requestUrl = $derived(displayState.requestUrl);
+	const requestLabel = $derived(requestUrl.replace(/^https?:\/\//, ''));
 
 	function persist(nextState: DisplayState) {
 		localStorage.setItem(displayStateKey(data.eventCode), JSON.stringify(nextState));
@@ -53,19 +56,22 @@
 	}
 
 	$effect(() => {
-		const url = displayState.requestUrl;
+		const url = requestUrl;
 		let cancelled = false;
 
 		QRCode.toDataURL(url, {
 			errorCorrectionLevel: 'M',
-			margin: 2,
-			scale: 8,
+			margin: 4,
+			scale: 32,
 			color: {
 				dark: '#111827',
 				light: '#ffffff',
 			},
 		})
-			.then((generated) => {
+			.then(async (generated) => {
+				const image = new Image();
+				image.src = generated;
+				await image.decode();
 				if (!cancelled) {
 					qrCode = generated;
 				}
@@ -127,10 +133,20 @@
 	class="relative h-dvh overflow-hidden bg-[#05050a] text-white"
 	style:background={displayBackground(colors)}
 >
-	{#if displayState.songList}
+	{#if displayState.mode === 'promotion'}
+		{#key JSON.stringify(displayState.upNext)}
+			<Promotion eventName={data.eventName} {qrCode} {requestLabel} upNext={displayState.upNext} />
+		{/key}
+	{:else if displayState.mode === 'break'}
+		{#key displayState.intermissionRevision}
+			<div class="absolute inset-0">
+				<IntermissionSlide eventCode={data.eventCode} />
+			</div>
+		{/key}
+	{:else if displayState.songList}
 		{#key displayState.songList.listId}
 			<section
-				transition:fade
+				transition:fade|global
 				class="absolute inset-0 flex flex-col px-[3vw] py-[3vh]"
 				aria-label={`Song suggestions from ${displayState.songList.title}`}
 			>
@@ -180,7 +196,7 @@
 		{/key}
 	{:else}
 		{#if displayState.showRequestUrl}
-			<div transition:fade class="absolute top-6 left-6 max-w-[34vw] px-5 py-3 text-white">
+			<div transition:fade|global class="absolute top-6 left-6 max-w-[34vw] px-5 py-3 text-white">
 				<div class="text-[0.8vmin] tracking-[0.18em] text-white/45 uppercase">Requests</div>
 				<div class="mt-1 truncate text-[2vmin] font-semibold">{requestLabel}</div>
 			</div>
@@ -188,7 +204,7 @@
 
 		{#if displayState.showQr}
 			<section
-				transition:fade
+				transition:fade|global
 				class="absolute top-1/2 left-8 flex w-[min(32vw,max-content)] -translate-y-1/2 flex-col items-start gap-5 p-7 shadow-2xl"
 			>
 				<div>
@@ -200,7 +216,7 @@
 						<img
 							src={qrCode}
 							alt="QR code for song requests"
-							class="aspect-square w-[17vmin] rounded bg-white p-3"
+							class="aspect-square w-[17vmin] rounded bg-white"
 						/>
 					{/if}
 				</div>
@@ -209,7 +225,7 @@
 
 		{#if displayState.showLogo}
 			<img
-				transition:fade
+				transition:fade|global
 				src="/lost-in-karaoke.webp"
 				alt="Lost in Karaoke"
 				class="pointer-events-none absolute top-3/4 left-1/2 w-[min(32vw,44vmin)] -translate-x-1/2 -translate-y-1/2 drop-shadow-[0_24px_55px_rgba(0,0,0,0.65)]"
