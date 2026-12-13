@@ -1,7 +1,10 @@
+import { singerKey, moveRequest } from '$lib/rotation';
 import { youtubeVideo } from '$lib/youtube';
 import { isDisplayColors } from '$lib/display';
 import type { PageServerLoad, Actions } from './$types';
 import {
+	eventSingers,
+	manualPerformances,
 	eventFeaturedLists,
 	randomLists,
 	eventRandomLists,
@@ -90,14 +93,104 @@ export const actions: Actions = {
 		return { success: true };
 	},
 
-	updateStatus: async ({ request, locals }) => {
+	singer: async ({ request, params, locals }) => {
+		const { eventCode } = params;
+		const form = await request.formData();
+		const input = form.get('name');
+		const op = form.get('op');
+		if (
+			!CODE_REGEX.test(eventCode) ||
+			typeof input !== 'string' ||
+			!input.trim() ||
+			!['add', 'regular', 'unregular', 'sang'].includes(String(op))
+		)
+			return fail(400, { error: 'Choose a singer and action.' });
+		const name = input.trim();
+		const nameKey = singerKey(name);
+		const db = locals.db;
+		const insert = db
+			.insert(eventSingers)
+			.values({ eventCode, nameKey, name, regular: op === 'regular' });
+		if (op === 'sang') {
+			await db.batch([
+				insert.onConflictDoNothing(),
+				db.insert(manualPerformances).values({ eventCode, name }),
+			]);
+		} else if (op === 'add') {
+			await insert.onConflictDoNothing();
+		} else {
+			await insert.onConflictDoUpdate({
+				target: [eventSingers.eventCode, eventSingers.nameKey],
+				set: { regular: op === 'regular' },
+			});
+		}
+		return { success: true };
+	},
+
+	undoPerformance: async ({ request, params, locals }) => {
+		const id = Number((await request.formData()).get('id'));
+		if (!CODE_REGEX.test(params.eventCode) || !Number.isSafeInteger(id) || id <= 0)
+			return fail(400, { error: 'Invalid performance.' });
+		await locals.db
+			.delete(manualPerformances)
+			.where(
+				and(eq(manualPerformances.eventCode, params.eventCode), eq(manualPerformances.id, id))
+			);
+		return { success: true };
+	},
+
+	moveRequest: async ({ request, params, locals }) => {
+		const { eventCode } = params;
+		const form = await request.formData();
+		const ids = String(form.get('order')).split(',').map(Number);
+		const moved = moveRequest(ids, Number(form.get('id')), Number(form.get('target')));
+		if (!CODE_REGEX.test(eventCode) || !moved || !ids.every(Number.isSafeInteger))
+			return fail(400, { error: 'Invalid queue move.' });
+		// Compare the visible order atomically. New requests appended during a drag stay at the end.
+		const result = await locals.db.$client
+			.prepare(
+				`
+				UPDATE requests AS r SET queue_position = positions.key
+				FROM json_each(?) AS positions
+				WHERE r.event_code = ? AND r.status = 'pending' AND r.id = positions.value
+				  AND ? = (
+				    SELECT json_group_array(id) FROM (
+				      SELECT id FROM requests WHERE event_code = ? AND status = 'pending'
+				      ORDER BY queue_position NULLS LAST, created_at, id LIMIT ?
+				    )
+				  )
+				`
+			)
+			.bind(JSON.stringify(moved), eventCode, JSON.stringify(ids), eventCode, ids.length)
+			.run();
+		if (!result.meta.changes)
+			return fail(409, { error: 'The queue changed. Please move the request again.' });
+		return { success: true };
+	},
+
+	updateStatus: async ({ request, locals, params }) => {
 		const formData = await request.formData();
 		const id = Number(formData.get('id'));
 		const status = formData.get('status');
 
-		if (!id || (status !== 'done' && status !== 'pending')) return { error: 'Invalid parameters' };
+		if (
+			!CODE_REGEX.test(params.eventCode) ||
+			!Number.isSafeInteger(id) ||
+			id <= 0 ||
+			(status !== 'done' && status !== 'pending')
+		)
+			return fail(400, { error: 'Invalid request status.' });
 		const updatedAt = new Date().toISOString();
-		await locals.db.update(requests).set({ status, updatedAt }).where(eq(requests.id, id));
+		await locals.db
+			.update(requests)
+			.set({ status, updatedAt })
+			.where(
+				and(
+					eq(requests.eventCode, params.eventCode),
+					eq(requests.id, id),
+					eq(requests.status, status === 'done' ? 'pending' : 'done')
+				)
+			);
 
 		return { success: true };
 	},

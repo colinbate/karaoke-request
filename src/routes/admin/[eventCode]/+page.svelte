@@ -21,6 +21,8 @@
 		type DisplayState,
 		type DisplayUpNext,
 	} from '$lib/display';
+	import SingerRotation from './singer-rotation.svelte';
+	import PendingQueue from './pending-queue.svelte';
 	import BackgroundMusic from './background-music.svelte';
 	import CopyText from './copy-text.svelte';
 	import {
@@ -121,21 +123,15 @@
 
 	const displayState = $derived(storedDisplayState ?? fallbackDisplayState);
 	const activeListCount = $derived(data.randomLists.filter((list) => list.active).length);
-	const currentSingers = $derived.by(() => {
-		const names: string[] = [];
-		const seen: string[] = [];
-
-		for (const request of [...data.pending, ...data.done]) {
-			const name = request.name.trim();
-			const key = name.toLowerCase();
-			if (name && !seen.includes(key)) {
-				names.push(name);
-				seen.push(key);
-			}
-		}
-
-		return names;
-	});
+	const currentSingers = $derived(data.singers.map((singer) => singer.name));
+	async function refreshQueue() {
+		await queuePoller?.refresh();
+	}
+	function jumpToRequest(id: number) {
+		const row = document.getElementById(`request-${id}`);
+		row?.focus({ preventScroll: true });
+		row?.scrollIntoView({ block: 'center' });
+	}
 	const showSingerChips = $derived(currentSingers.length > 0 && currentSingers.length <= 6);
 	const activeManualList = $derived(
 		data.adminSongLists.find((list) => list.id === selectedManualListId) ?? null
@@ -438,13 +434,16 @@
 					{data.pending.length} pending · {data.done.length} done · {activeListCount} lists active
 				</div>
 			</div>
-			<button
-				type="button"
-				onclick={openListsDialog}
-				class="shrink-0 rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
-			>
-				Lists
-			</button>
+			<div class="flex shrink-0 items-center gap-2">
+				<SingerRotation singers={data.singers} refresh={refreshQueue} jump={jumpToRequest} />
+				<button
+					type="button"
+					onclick={openListsDialog}
+					class="shrink-0 rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
+				>
+					Lists
+				</button>
+			</div>
 		</div>
 		<form
 			method="POST"
@@ -978,58 +977,57 @@
 				No pending requests
 			</p>
 		{:else}
-			<div class="space-y-3">
-				{#each data.pending as req (req.id)}
+			<PendingQueue pending={data.pending} refresh={refreshQueue}>
+				{#snippet children(req)}
 					{@const randomLabel = randomRequestLabel(req)}
-					<article class="flex gap-3 rounded-lg border border-gray-800 bg-gray-900 p-3">
-						<div class="min-w-0 flex-1">
-							<div class="flex min-w-0 items-center gap-2">
-								<div class="truncate font-medium">{req.title}</div>
-								{#if randomLabel}
-									<span
-										class="shrink-0 rounded bg-cyan-900/70 px-1.5 py-0.5 text-[0.65rem] font-medium text-cyan-100"
-									>
-										{randomLabel}
-									</span>
-								{/if}
-							</div>
-							<div class="truncate text-sm text-gray-400">{req.artist}</div>
-							<div class="mt-1 truncate text-xs text-gray-500">
-								{req.name} · {formatTime(req.createdAt)}
-							</div>
-						</div>
 
-						<div class="flex shrink-0 flex-row gap-2">
-							<CopyText text={`${req.title} ${req.artist}`} />
-							<button
-								type="button"
-								aria-label="Up Next"
-								onclick={() => setUpNext(req)}
-								class="grid size-8 place-items-center rounded bg-purple-700 text-sm font-medium hover:bg-purple-600"
-							>
-								<ListStart class="size-5" />
-							</button>
-							<form
-								method="POST"
-								action="?/updateStatus"
-								use:enhance={enhanceQueue}
-								class="w-8 min-w-0"
-							>
-								<input type="hidden" name="status" value="done" />
-								<button
-									type="submit"
-									aria-label="Done"
-									name="id"
-									value={req.id}
-									class="grid size-8 w-full place-items-center rounded bg-green-700 text-sm font-medium hover:bg-green-600"
+					<div class="min-w-0 flex-1">
+						<div class="flex min-w-0 items-center gap-2">
+							<div class="truncate font-medium">{req.title}</div>
+							{#if randomLabel}
+								<span
+									class="shrink-0 rounded bg-cyan-900/70 px-1.5 py-0.5 text-[0.65rem] font-medium text-cyan-100"
 								>
-									<CircleCheckBig class="size-5" />
-								</button>
-							</form>
+									{randomLabel}
+								</span>
+							{/if}
 						</div>
-					</article>
-				{/each}
-			</div>
+						<div class="truncate text-sm text-gray-400">{req.artist}</div>
+						<div class="mt-1 truncate text-xs text-gray-500">
+							{req.name} · {formatTime(req.createdAt)}
+						</div>
+					</div>
+
+					<div class="flex shrink-0 flex-row gap-2">
+						<CopyText text={`${req.title} ${req.artist}`} />
+						<button
+							type="button"
+							aria-label="Up Next"
+							onclick={() => setUpNext(req)}
+							class="grid size-8 place-items-center rounded bg-purple-700 text-sm font-medium hover:bg-purple-600"
+						>
+							<ListStart class="size-5" />
+						</button>
+						<form
+							method="POST"
+							action="?/updateStatus"
+							use:enhance={enhanceQueue}
+							class="w-8 min-w-0"
+						>
+							<input type="hidden" name="status" value="done" />
+							<button
+								type="submit"
+								aria-label="Done"
+								name="id"
+								value={req.id}
+								class="grid size-8 w-full place-items-center rounded bg-green-700 text-sm font-medium hover:bg-green-600"
+							>
+								<CircleCheckBig class="size-5" />
+							</button>
+						</form>
+					</div>
+				{/snippet}
+			</PendingQueue>
 		{/if}
 
 		<section class="mt-6">

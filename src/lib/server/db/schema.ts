@@ -19,8 +19,33 @@ export const events = sqliteTable('events', {
 		.default(sql`(strftime('%FT%H:%M:%fZ', 'now'))`),
 });
 
+export const eventSingers = sqliteTable(
+	'event_singers',
+	{
+		eventCode: text('event_code')
+			.notNull()
+			.references(() => events.code, { onDelete: 'cascade' }),
+		nameKey: text('name_key').notNull(),
+		name: text('name').notNull(),
+		regular: integer('regular', { mode: 'boolean' }).notNull().default(false),
+	},
+	(table) => [primaryKey({ columns: [table.eventCode, table.nameKey] })]
+);
+
+export const manualPerformances = sqliteTable('manual_performances', {
+	id: integer('id').primaryKey({ autoIncrement: true }),
+	eventCode: text('event_code')
+		.notNull()
+		.references(() => events.code, { onDelete: 'cascade' }),
+	name: text('name').notNull(),
+	sangAt: text('sang_at')
+		.notNull()
+		.default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
+});
+
 export const requests = sqliteTable('requests', {
 	id: integer('id').primaryKey(),
+	queuePosition: integer('queue_position'),
 	sessionId: text('session_id').notNull(),
 	name: text('name').notNull(),
 	title: text('title').notNull(),
