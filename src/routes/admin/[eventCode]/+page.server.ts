@@ -17,6 +17,19 @@ export const load: PageServerLoad = ({ locals, params, url }) =>
 	getQueueData(locals.db, params.eventCode, url);
 
 export const actions: Actions = {
+	setRequestsOpen: async ({ request, locals, params }) => {
+		const open = (await request.formData()).get('open');
+		if (!CODE_REGEX.test(params.eventCode) || (open !== 'yes' && open !== 'no'))
+			return fail(400, { error: 'Invalid request setting.' });
+		const [saved] = await locals.db
+			.update(events)
+			.set({ requestsOpen: open === 'yes' })
+			.where(eq(events.code, params.eventCode))
+			.returning({ code: events.code });
+		if (!saved) return fail(404, { error: 'Event not found.' });
+		return { success: true };
+	},
+
 	saveMusic: async ({ request, locals, params }) => {
 		const { eventCode } = params;
 		const input = (await request.formData()).get('musicUrl');

@@ -130,6 +130,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 		return {
 			isActive: true,
 			eventName: 'Browse Song List',
+			requestsOpen: false,
 			requests: [],
 			randomLists: [],
 			featuredLists: [],
@@ -236,6 +237,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 
 	return {
 		isActive: eventinfo[0].status === 'active',
+		requestsOpen: eventinfo[0].requestsOpen,
 		eventName: eventinfo[0].name,
 		requests: myrequests,
 		randomLists: randomListsForEvent,
@@ -273,7 +275,7 @@ export const actions = {
 			artist
 		);
 
-		await locals.db.$client
+		const result = await locals.db.$client
 			.prepare(
 				`
       INSERT INTO requests (
@@ -287,7 +289,7 @@ export const actions = {
         random_list_kind
       )
       SELECT ?, ?, ?, ?, e.code, ?, ?, ? FROM events e
-      WHERE e.code = ? AND e.status = 'active';
+      WHERE e.code = ? AND e.status = 'active' AND e.requests_open = 1;
 		`
 			)
 			.bind(
@@ -302,6 +304,8 @@ export const actions = {
 			)
 			.run();
 
+		if (!result.meta.changes)
+			return fail(409, { error: 'Your request wasn’t sent. This event isn’t accepting requests.' });
 		return { success: true };
 	},
 } satisfies Actions;

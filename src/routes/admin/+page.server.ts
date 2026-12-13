@@ -20,6 +20,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			code: events.code,
 			name: events.name,
 			status: events.status,
+			requestsOpen: events.requestsOpen,
 			eventDate: events.eventDate,
 			createdAt: events.createdAt,
 			doneCount,
@@ -27,7 +28,15 @@ export const load: PageServerLoad = async ({ locals }) => {
 		})
 		.from(events)
 		.leftJoin(requests, eq(requests.eventCode, events.code))
-		.groupBy(events.id, events.code, events.name, events.status, events.eventDate, events.createdAt)
+		.groupBy(
+			events.id,
+			events.code,
+			events.name,
+			events.status,
+			events.requestsOpen,
+			events.eventDate,
+			events.createdAt
+		)
 		.orderBy(desc(events.eventDate));
 
 	return { events: rows };
@@ -48,6 +57,7 @@ export const actions = {
 		await locals.db.insert(events).values({
 			code,
 			name,
+			requestsOpen: formData.get('pauseRequests') !== 'on',
 			eventDate: eventDate || new Date().toISOString().slice(0, 10),
 		});
 

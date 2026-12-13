@@ -1,5 +1,6 @@
 type QueuePollerOptions<T> = {
 	url: () => string;
+	intervalMs?: number;
 	onData: (data: T) => void;
 	onStale: (stale: boolean) => void;
 	isActive: () => boolean;
@@ -10,7 +11,8 @@ export function createQueuePoller<T>(options: QueuePollerOptions<T>) {
 	let timer: ReturnType<typeof setTimeout>;
 	let controller: AbortController | undefined;
 	let stopped = false;
-	let retryDelay = 5000;
+	const interval = options.intervalMs ?? 5000;
+	let retryDelay = interval;
 
 	function schedule() {
 		timer = setTimeout(() => {
@@ -40,7 +42,7 @@ export function createQueuePoller<T>(options: QueuePollerOptions<T>) {
 			if (stopped || controller !== request) return;
 			options.onData(data);
 			options.onStale(false);
-			retryDelay = 5000;
+			retryDelay = interval;
 		} catch {
 			if (stopped || controller !== request) return;
 			options.onStale(true);

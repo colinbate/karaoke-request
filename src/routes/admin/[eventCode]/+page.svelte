@@ -446,6 +446,26 @@
 				Lists
 			</button>
 		</div>
+		<form
+			method="POST"
+			action="?/setRequestsOpen"
+			use:enhance={enhanceQueue}
+			class="mt-2 flex items-center justify-between gap-2 text-sm"
+		>
+			<span
+				role="status"
+				class={data.eventinfo.requestsOpen ? 'text-emerald-300' : 'text-amber-300'}
+			>
+				Guest requests {data.eventinfo.requestsOpen ? 'open' : 'paused'}
+			</span>
+			<button
+				name="open"
+				value={data.eventinfo.requestsOpen ? 'no' : 'yes'}
+				class="rounded border border-gray-700 px-3 py-1.5 font-medium hover:bg-gray-800"
+			>
+				{data.eventinfo.requestsOpen ? 'Pause requests' : 'Open requests'}
+			</button>
+		</form>
 		{#if queueStale}
 			<p role="status" class="mt-2 text-sm text-amber-300">
 				Queue updates interrupted. Showing the last loaded queue; retrying automatically.

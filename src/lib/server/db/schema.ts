@@ -7,6 +7,7 @@ export const events = sqliteTable('events', {
 	id: integer('id').primaryKey(),
 	code: text('code').notNull().unique(),
 	name: text('name').notNull(),
+	requestsOpen: integer('requests_open', { mode: 'boolean' }).notNull().default(true),
 	musicUrl: text('music_url'),
 	displayColors: text('display_colors', { mode: 'json' }).$type<DisplayColors>(),
 	status: text('status').notNull().default('upcoming').$type<EventStatus>(),

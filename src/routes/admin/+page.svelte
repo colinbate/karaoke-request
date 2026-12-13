@@ -51,6 +51,14 @@
 					Create
 				</button>
 			</div>
+			<label class="mt-3 flex items-center gap-2 text-sm text-gray-300">
+				<input
+					type="checkbox"
+					name="pauseRequests"
+					class="rounded border-gray-600 bg-gray-800 text-purple-600 focus:ring-purple-500"
+				/>
+				Start with guest requests paused
+			</label>
 		</form>
 
 		<!-- Events list -->
@@ -74,6 +82,7 @@
 						</div>
 						<div class="mt-1 text-sm text-gray-500">
 							{event.eventDate} · <code class="text-gray-400">{event.code}</code>
+							{#if !event.requestsOpen}<span class="text-amber-300"> · Requests paused</span>{/if}
 						</div>
 					</div>
 

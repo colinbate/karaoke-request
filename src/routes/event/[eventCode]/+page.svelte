@@ -1,9 +1,13 @@
 <script lang="ts">
 	import { page as route } from '$app/state';
-	import { ArrowLeft, ChevronRight, ListMusic } from '@lucide/svelte';
+	import { ArrowLeft, Bookmark, ChevronRight, ListMusic } from '@lucide/svelte';
 	import { songValue } from '$lib/random-lists';
 	import { S, type Song } from '$lib/types';
 	import { innerHeight } from 'svelte/reactivity/window';
+	import { invalidateAll } from '$app/navigation';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import { createQueuePoller } from '$lib/queue-poller';
+	import { readSavedSongs, savedSongsKey, toggleSong, type SavedSong } from '$lib/saved-songs';
 	import { enhance } from '$app/forms';
 	import type { PageProps } from './$types';
 	import { resolve } from '$app/paths';
@@ -20,9 +24,108 @@
 
 	let { data, form }: PageProps = $props();
 
-	const playlist = $derived(
-		data.featuredLists.find((list) => String(list.id) === route.url.searchParams.get('playlist'))
+	const eventCode = $derived(route.params.eventCode!);
+	let requestsOpen = $derived(data.requestsOpen);
+	let saved = $state.raw<SavedSong[]>([]);
+	let temporary = $state(false);
+	let rejected = $state(false);
+	let availabilityStale = $state(false);
+	const savedKeys = $derived(new Set(saved.map((song) => songValue(song.title, song.artist))));
+	const viewingSaved = $derived(
+		!data.readonly && route.url.searchParams.get('playlist') === 'saved'
 	);
+	const playlist = $derived(
+		viewingSaved
+			? {
+					title: 'My saved songs',
+					songs: saved.map((song) => ({ ...song, id: songValue(song.title, song.artist) })),
+				}
+			: data.featuredLists.find(
+					(list) => String(list.id) === route.url.searchParams.get('playlist')
+				)
+	);
+
+	function toggleSaved(title: string, artist: string) {
+		saved = toggleSong(saved, title, artist);
+		try {
+			localStorage.setItem(savedSongsKey(eventCode), JSON.stringify(saved));
+			temporary = false;
+		} catch {
+			temporary = true;
+		}
+	}
+
+	function setAvailability(open: boolean) {
+		requestsOpen = open;
+		if (open) rejected = false;
+		else {
+			menuOpen = false;
+			activePickerList = null;
+			namePrompt = false;
+		}
+	}
+
+	const submitRequest: SubmitFunction = ({ cancel }) => {
+		if (!requestsOpen || !requireName()) {
+			cancel();
+			return;
+		}
+		saveName();
+		return async ({ result, update }) => {
+			if (result.type === 'failure' && result.status === 409) {
+				rejected = true;
+				setAvailability(false);
+				await invalidateAll();
+				return;
+			}
+			await update();
+		};
+	};
+
+	$effect(() => {
+		if (data.readonly || !data.isActive) return;
+		const url = resolve(`/event/${eventCode}/availability`);
+		const poller = createQueuePoller<{ active: boolean; requestsOpen: boolean }>({
+			url: () => url,
+			intervalMs: 15000,
+			isActive: () => !document.hidden,
+			onData: (availability) => {
+				setAvailability(availability.active && availability.requestsOpen);
+				if (!availability.active) void invalidateAll();
+			},
+			onStale: (stale) => (availabilityStale = stale),
+		});
+		function refresh() {
+			if (!document.hidden) void poller.refresh();
+		}
+		document.addEventListener('visibilitychange', refresh);
+		window.addEventListener('online', refresh);
+		return () => {
+			poller.stop();
+			document.removeEventListener('visibilitychange', refresh);
+			window.removeEventListener('online', refresh);
+		};
+	});
+
+	// Keep in-memory saves across playlist navigation even when storage is disabled.
+	$effect(() => {
+		const key = savedSongsKey(eventCode);
+		if (eventCode === 'browse') return;
+		function syncSaved(event: StorageEvent) {
+			if (event.key === key || event.key === null) saved = readSavedSongs(event.newValue);
+		}
+		try {
+			saved = readSavedSongs(localStorage.getItem(key));
+			temporary = false;
+		} catch {
+			saved = [];
+			temporary = true;
+		}
+		window.addEventListener('storage', syncSaved);
+
+		return () => window.removeEventListener('storage', syncSaved);
+	});
+
 	let search = $state('');
 	let debouncedSearch = new Debounced(() => search, 150);
 	let selectedStyle = $state('');
@@ -98,20 +201,23 @@
 	let rowHeight = 61;
 	let headerHeight = $state(51);
 	let featuredHeight = $state(0);
+	let noticeHeight = $state(0);
 	let filterFooterHeight = 150;
 
 	let pageSize = $derived(
 		Math.max(
-			5,
+			1,
 			Math.floor(
-				((innerHeight.current ?? 600) - (headerHeight + filterFooterHeight + featuredHeight)) /
+				((innerHeight.current ?? 600) -
+					(headerHeight + filterFooterHeight + featuredHeight + noticeHeight)) /
 					rowHeight
 			)
 		)
 	);
 
 	let totalPages = $derived(Math.ceil(filtered.length / pageSize));
-	let pageItems = $derived(filtered.slice(page * pageSize, (page + 1) * pageSize));
+	const currentPage = $derived(Math.max(0, Math.min(page, totalPages - 1)));
+	let pageItems = $derived(filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize));
 	let showNamePrompt = $derived((form?.error || namePrompt) && !userName.trim());
 	let pickerItems = $derived(activePickerList?.items ?? []);
 	let pickerTitle = $derived.by(() => {
@@ -144,9 +250,10 @@
 			.then((r) => r.json<string[]>())
 			.catch((err) => (console.error(err), []))
 			.then((arr) => (styles = arr));
-		const storedName = window && window.localStorage.getItem(STORED_NAME_KEY);
-		if (storedName) {
-			userName = storedName;
+		try {
+			userName = localStorage.getItem(STORED_NAME_KEY) ?? '';
+		} catch {
+			/* Names can still be entered for this visit. */
 		}
 	});
 
@@ -162,8 +269,10 @@
 	}
 
 	function saveName() {
-		if (userName && window && window.localStorage) {
-			window.localStorage.setItem(STORED_NAME_KEY, userName);
+		try {
+			if (userName) localStorage.setItem(STORED_NAME_KEY, userName);
+		} catch {
+			/* Storage may be disabled. */
 		}
 	}
 
@@ -182,6 +291,7 @@
 		const list = activePickerList;
 		activePickerList = null;
 
+		if (!requestsOpen) return;
 		if (list?.kind === 'song') {
 			randomSongValue = item.value;
 			randomSongSource = {
@@ -265,21 +375,23 @@
 							{data.requests.length}
 						</button>
 					{/if}
-					<input
-						type="text"
-						data-1p-ignore
-						bind:this={nameInput}
-						bind:value={userName}
-						onblur={saveName}
-						placeholder="Your name"
-						class="w-32 rounded bg-gray-800 px-2 py-1 text-base placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:outline-none"
-					/>
-					{#if showNamePrompt}
-						<div class="absolute top-full right-6 z-10 w-max rounded bg-rose-600 px-2 py-1">
-							Please set your name to request ↑
-						</div>
+					{#if requestsOpen}
+						<input
+							type="text"
+							data-1p-ignore
+							bind:this={nameInput}
+							bind:value={userName}
+							onblur={saveName}
+							placeholder="Your name"
+							class="w-32 rounded bg-gray-800 px-2 py-1 text-base placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:outline-none"
+						/>
+						{#if showNamePrompt}
+							<div class="absolute top-full right-6 z-10 w-max rounded bg-rose-600 px-2 py-1">
+								Please set your name to request ↑
+							</div>
+						{/if}
 					{/if}
-					{#if !playlist && data.randomLists.length > 0}
+					{#if requestsOpen && !playlist && data.randomLists.length > 0}
 						<div class="relative" bind:this={randomMenu}>
 							<button
 								type="button"
@@ -322,16 +434,49 @@
 			{/if}
 		</header>
 
+		<div bind:clientHeight={noticeHeight} role="status" class="shrink-0">
+			{#if !data.readonly && !requestsOpen}
+				<p class="bg-amber-950/60 px-4 py-2 text-sm text-amber-200">
+					<strong>Requests paused.</strong>
+					{rejected ? 'Your request wasn’t sent. ' : ''}You can still browse and save songs.
+				</p>
+			{/if}
+			{#if availabilityStale && !data.readonly}
+				<p class="px-4 py-1 text-sm text-amber-200">
+					Checking whether requests are open. You can still save songs.
+				</p>
+			{/if}
+			{#if temporary && !data.readonly}
+				<p class="px-4 py-1 text-sm text-amber-200">
+					Browser storage unavailable. Saved songs will only last until you leave this page.
+				</p>
+			{/if}
+		</div>
+
 		{#snippet requestButton(title: string, artist: string)}
 			{@const alreadyRequested = data.requests.some(
 				(r) => r.title === title && r.artist === artist
 			)}
 			{#if !data.readonly}
+				{@const isSaved = savedKeys.has(songValue(title, artist))}
+				<button
+					type="button"
+					aria-pressed={isSaved}
+					aria-label={`Save ${title} by ${artist}`}
+					title={isSaved ? 'Remove from saved songs' : 'Save song'}
+					onclick={() => toggleSaved(title, artist)}
+					class={[
+						'ml-1 grid size-10 shrink-0 place-items-center rounded hover:bg-purple-900/40',
+						isSaved ? 'text-purple-300' : 'text-gray-400',
+					]}
+				>
+					<Bookmark class={['size-5', isSaved && 'fill-current']} />
+				</button>
 				{#if alreadyRequested}
 					<span class="ml-2 shrink-0 rounded bg-gray-700 px-3 py-1 text-sm text-gray-400">
 						Requested
 					</span>
-				{:else}
+				{:else if requestsOpen}
 					<button
 						type="submit"
 						name="song"
@@ -355,8 +500,13 @@
 					<h2 id="playlist-title" class="mt-1 text-xl font-semibold wrap-anywhere">
 						{playlist.title}
 					</h2>
+					{#if viewingSaved}
+						<p class="mt-1 text-sm text-gray-400">
+							Saved in this browser for this event. Only songs you request go to the host.
+						</p>
+					{/if}
 				</div>
-				<form method="POST" use:enhance class="overflow-y-auto">
+				<form method="POST" use:enhance={submitRequest} class="overflow-y-auto">
 					<input type="hidden" name="name" value={userName} />
 					{#each playlist.songs as song (song.id)}
 						<div class="flex items-center border-b border-gray-800/50 px-4 py-3">
@@ -366,11 +516,25 @@
 							</div>
 							{@render requestButton(song.title, song.artist)}
 						</div>
+					{:else}
+						<p class="px-4 py-8 text-center text-gray-400">
+							Tap the bookmark beside a song to save it here.
+						</p>
 					{/each}
 				</form>
 			</section>
 		{:else}
-			<div bind:clientHeight={featuredHeight}>
+			<div class="shrink-0" bind:clientHeight={featuredHeight}>
+				{#if !data.readonly}
+					<a
+						href={resolve(`/event/${eventCode}?playlist=saved`)}
+						class="flex items-center gap-2 border-b border-purple-900/60 bg-purple-950/40 px-4 py-2.5 text-sm text-purple-200 hover:bg-purple-900/50"
+					>
+						<Bookmark class="size-4 fill-current" /> <span class="font-medium">My saved songs</span>
+						<span class="ml-auto">{saved.length || 'Tap a bookmark to save'}</span>
+						<ChevronRight class="size-4" />
+					</a>
+				{/if}
 				{#if data.featuredLists.length}
 					<nav aria-label="Featured playlists" class="border-b border-gray-800 px-4 py-3">
 						<h2 class="mb-2 text-sm font-semibold text-purple-200">Featured playlists</h2>
@@ -441,7 +605,7 @@
 			</div>
 
 			<!-- Song list -->
-			<form method="POST" use:enhance bind:this={randomSongForm} class="hidden">
+			<form method="POST" use:enhance={submitRequest} bind:this={randomSongForm} class="hidden">
 				<input type="hidden" name="name" value={userName} />
 				<input type="hidden" name="song" value={randomSongValue} />
 				{#if randomSongSource}
@@ -450,7 +614,7 @@
 				{/if}
 			</form>
 
-			<form method="POST" use:enhance class="flex-1">
+			<form method="POST" use:enhance={submitRequest} class="min-h-0 flex-1 overflow-y-auto">
 				<input type="hidden" name="name" value={userName} />
 				{#if artistRollSource}
 					<input type="hidden" name="randomListId" value={artistRollSource.listId} />
@@ -512,18 +676,18 @@
 			{#if totalPages > 1}
 				<div class="flex items-center justify-between border-t border-gray-800 px-4 py-2">
 					<button
-						onclick={() => (page = Math.max(0, page - 1))}
-						disabled={page === 0}
+						onclick={() => (page = Math.max(0, currentPage - 1))}
+						disabled={currentPage === 0}
 						class="rounded bg-gray-800 px-3 py-1 text-sm disabled:opacity-40"
 					>
 						&larr; Prev
 					</button>
 					<span class="text-sm text-gray-400">
-						{page + 1} / {totalPages}
+						{currentPage + 1} / {totalPages}
 					</span>
 					<button
-						onclick={() => (page = Math.min(totalPages - 1, page + 1))}
-						disabled={page >= totalPages - 1}
+						onclick={() => (page = Math.min(totalPages - 1, currentPage + 1))}
+						disabled={currentPage >= totalPages - 1}
 						class="rounded bg-gray-800 px-3 py-1 text-sm disabled:opacity-40"
 					>
 						Next &rarr;
