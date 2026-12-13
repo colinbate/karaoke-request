@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
+import { primaryKey, sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 import type { EventStatus } from '$lib/statuses';
 
@@ -62,6 +62,19 @@ export const randomListEntries = sqliteTable('random_list_entries', {
 		.notNull()
 		.default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
 });
+
+export const eventFeaturedLists = sqliteTable(
+	'event_featured_lists',
+	{
+		eventCode: text('event_code')
+			.notNull()
+			.references(() => events.code, { onDelete: 'cascade' }),
+		listId: integer('list_id')
+			.notNull()
+			.references(() => randomLists.id, { onDelete: 'cascade' }),
+	},
+	(table) => [primaryKey({ columns: [table.eventCode, table.listId] })]
+);
 
 export const eventRandomLists = sqliteTable('event_random_lists', {
 	eventCode: text('event_code')

@@ -1,5 +1,11 @@
 import type { PageServerLoad, Actions } from './$types';
-import { eventRandomLists, events, requests } from '$lib/server/db/schema';
+import {
+	eventFeaturedLists,
+	randomLists,
+	eventRandomLists,
+	events,
+	requests,
+} from '$lib/server/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 import { CODE_REGEX } from '$lib/types';
@@ -45,6 +51,43 @@ export const actions: Actions = {
 		const updatedAt = new Date().toISOString();
 		await locals.db.update(requests).set({ status, updatedAt }).where(eq(requests.id, id));
 
+		return { success: true };
+	},
+
+	setFeatured: async ({ request, locals, params }) => {
+		const { eventCode } = params;
+		const form = await request.formData();
+		const listId = Number(form.get('listId'));
+		const featured = form.get('featured');
+		if (
+			!CODE_REGEX.test(eventCode) ||
+			!Number.isSafeInteger(listId) ||
+			listId <= 0 ||
+			(featured !== 'yes' && featured !== 'no')
+		) {
+			return fail(400, { error: 'Invalid playlist selection.' });
+		}
+		const db = locals.db;
+		if (featured === 'yes') {
+			const [list] = await db
+				.select({ id: randomLists.id })
+				.from(randomLists)
+				.where(
+					and(
+						eq(randomLists.id, listId),
+						eq(randomLists.kind, 'song'),
+						eq(randomLists.adminOnly, false)
+					)
+				);
+			if (!list) return fail(400, { error: 'Only public song lists can be featured.' });
+			await db.insert(eventFeaturedLists).values({ eventCode, listId }).onConflictDoNothing();
+		} else {
+			await db
+				.delete(eventFeaturedLists)
+				.where(
+					and(eq(eventFeaturedLists.eventCode, eventCode), eq(eventFeaturedLists.listId, listId))
+				);
+		}
 		return { success: true };
 	},
 

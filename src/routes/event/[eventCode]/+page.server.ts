@@ -1,13 +1,14 @@
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail } from '@sveltejs/kit';
 import {
+	eventFeaturedLists,
 	eventRandomLists,
 	events,
 	randomListEntries,
 	randomLists,
 	requests,
 } from '$lib/server/db/schema';
-import { eq, and, desc, asc } from 'drizzle-orm';
+import { eq, and, desc, asc, sql } from 'drizzle-orm';
 import { CODE_REGEX, SESSION_KEY } from '$lib/types';
 import { getId } from '$lib/random';
 import { songValue, type RandomPickerList } from '$lib/random-lists';
@@ -131,6 +132,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 			eventName: 'Browse Song List',
 			requests: [],
 			randomLists: [],
+			featuredLists: [],
 			readonly: true,
 		};
 	}
@@ -142,17 +144,56 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 		sessionId = getId();
 		cookies.set(SESSION_KEY, sessionId, { path: '/' });
 	}
-	const [eventinfo, myrequests] = await locals.db.batch([
+	const [eventinfo, myrequests, featuredRows] = await locals.db.batch([
 		locals.db.select().from(events).where(eq(events.code, eventCode)),
 		locals.db
 			.select()
 			.from(requests)
 			.where(and(eq(requests.sessionId, sessionId), eq(requests.eventCode, eventCode)))
 			.orderBy(desc(requests.createdAt)),
+		locals.db
+			.select({
+				listId: eventFeaturedLists.listId,
+				listTitle: sql<string>`${randomLists.title}`.as('listTitle'),
+				id: randomListEntries.id,
+				title: randomListEntries.title,
+				artist: randomListEntries.artist,
+			})
+			.from(eventFeaturedLists)
+			.innerJoin(randomLists, eq(randomLists.id, eventFeaturedLists.listId))
+			.innerJoin(randomListEntries, eq(randomListEntries.listId, randomLists.id))
+			.where(
+				and(
+					eq(eventFeaturedLists.eventCode, eventCode),
+					eq(randomLists.kind, 'song'),
+					eq(randomLists.adminOnly, false)
+				)
+			)
+			.orderBy(
+				asc(randomLists.title),
+				asc(randomLists.id),
+				asc(randomListEntries.sortOrder),
+				asc(randomListEntries.id)
+			),
 	]);
 
 	if (!eventinfo || !eventinfo[0]) {
 		error(404, 'Event not found.');
+	}
+
+	const featuredLists: {
+		id: number;
+		title: string;
+		songs: { id: number; title: string; artist: string }[];
+	}[] = [];
+	for (const row of featuredRows) {
+		if (!row.artist) continue;
+		let list = featuredLists.at(-1);
+		if (list?.id !== row.listId) {
+			list = { id: row.listId, title: row.listTitle, songs: [] };
+			featuredLists.push(list);
+		}
+		list.songs.push({ id: row.id, title: row.title, artist: row.artist });
 	}
 
 	const listRows = await locals.db
@@ -198,6 +239,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 		eventName: eventinfo[0].name,
 		requests: myrequests,
 		randomLists: randomListsForEvent,
+		featuredLists,
 		readonly: false,
 	};
 };

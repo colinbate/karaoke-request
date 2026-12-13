@@ -430,7 +430,9 @@
 
 		<div class="max-h-[70dvh] overflow-y-auto p-4">
 			<div class="mb-3 flex items-center justify-between gap-3">
-				<div class="text-sm text-gray-400">{activeListCount} active for this event</div>
+				<div class="text-sm text-gray-400">
+					{activeListCount} active · {data.randomLists.filter((list) => list.featured).length} featured
+				</div>
 				<a
 					href={resolve('/admin/lists')}
 					class="shrink-0 rounded bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
@@ -440,44 +442,72 @@
 			</div>
 
 			<div class="space-y-2">
+				<p class="mb-3 text-sm text-gray-400">
+					Check a list to activate it for event tools. Feature a song list separately so guests can
+					browse it on the request page. Empty lists stay hidden.
+				</p>
+				{#if actionError}<p role="alert" class="text-sm text-red-300">{actionError}</p>{/if}
 				{#each data.randomLists as list (list.id)}
-					<form
-						method="POST"
-						action={list.active ? '?/unlinkList' : '?/linkList'}
-						use:enhance={enhanceQueue}
-					>
-						<input type="hidden" name="listId" value={list.id} />
-						<button
-							type="submit"
-							class={[
-								'flex w-full items-center gap-3 rounded border px-3 py-2 text-left transition-colors',
-								list.active
-									? 'border-purple-600 bg-purple-950/40'
-									: 'border-gray-800 bg-gray-950/60 hover:bg-gray-800/70',
-							]}
+					<div class="flex items-stretch gap-2">
+						<form
+							method="POST"
+							class="min-w-0 flex-1"
+							action={list.active ? '?/unlinkList' : '?/linkList'}
+							use:enhance={enhanceQueue}
 						>
-							<span
+							<input type="hidden" name="listId" value={list.id} />
+							<button
+								type="submit"
 								class={[
-									'grid size-5 shrink-0 place-items-center rounded border',
-									list.active ? 'border-purple-400 bg-purple-600' : 'border-gray-600',
+									'flex h-full w-full items-center gap-3 rounded border px-3 py-2 text-left transition-colors',
+									list.active
+										? 'border-purple-600 bg-purple-950/40'
+										: 'border-gray-800 bg-gray-950/60 hover:bg-gray-800/70',
 								]}
-								aria-hidden="true"
 							>
-								{#if list.active}
-									<CircleCheckBig class="size-4" />
-								{/if}
-							</span>
-							<span class="min-w-0 flex-1">
-								<span class="block truncate text-sm font-medium">{list.title}</span>
-								<span class="block truncate text-xs text-gray-500">
-									{list.entryCount} entries · {list.kind === 'song' ? 'Songs' : 'Artists'}
-									{#if list.adminOnly}
-										· Admin only
+								<span
+									class={[
+										'grid size-5 shrink-0 place-items-center rounded border',
+										list.active ? 'border-purple-400 bg-purple-600' : 'border-gray-600',
+									]}
+									aria-hidden="true"
+								>
+									{#if list.active}
+										<CircleCheckBig class="size-4" />
 									{/if}
 								</span>
-							</span>
-						</button>
-					</form>
+								<span class="min-w-0 flex-1">
+									<span class="block truncate text-sm font-medium">{list.title}</span>
+									<span class="block truncate text-xs text-gray-500">
+										{list.entryCount} entries · {list.kind === 'song' ? 'Songs' : 'Artists'}
+										{#if list.adminOnly}
+											· Admin only
+										{/if}
+									</span>
+								</span>
+							</button>
+						</form>
+						{#if list.kind === 'song' && !list.adminOnly}
+							<form method="POST" action="?/setFeatured" use:enhance={enhanceQueue}>
+								<input type="hidden" name="listId" value={list.id} />
+								<button
+									type="submit"
+									name="featured"
+									value={list.featured ? 'no' : 'yes'}
+									aria-pressed={list.featured}
+									aria-label={`Feature ${list.title} on the request page`}
+									class={[
+										'h-full w-24 rounded border text-sm font-medium',
+										list.featured
+											? 'border-purple-500 bg-purple-900 text-purple-100 hover:bg-purple-800'
+											: 'border-gray-700 text-gray-300 hover:bg-gray-800',
+									]}
+								>
+									{list.featured ? 'Featured' : 'Feature'}
+								</button>
+							</form>
+						{/if}
+					</div>
 				{:else}
 					<p
 						class="rounded border border-gray-800 bg-gray-950/60 p-4 text-center text-sm text-gray-500"
