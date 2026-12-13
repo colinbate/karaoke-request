@@ -21,6 +21,7 @@
 		type DisplayState,
 		type DisplayUpNext,
 	} from '$lib/display';
+	import BackgroundMusic from './background-music.svelte';
 	import CopyText from './copy-text.svelte';
 	import {
 		ChevronRight,
@@ -1066,4 +1067,15 @@
 			{/if}
 		</section>
 	</div>
+
+	{#key JSON.stringify([data.eventinfo.code, data.eventinfo.musicUrl])}
+		<BackgroundMusic
+			eventCode={data.eventinfo.code}
+			musicUrl={data.eventinfo.musicUrl}
+			onSaved={(musicUrl) => {
+				data = { ...data, eventinfo: { ...data.eventinfo, musicUrl } };
+				void queuePoller?.refresh();
+			}}
+		/>
+	{/key}
 </div>

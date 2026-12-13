@@ -1,0 +1,285 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { onMount, tick } from 'svelte';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import { Music, Pause, Play, Settings2, RotateCcw, X } from '@lucide/svelte';
+	import { youtubeVideo } from '$lib/youtube';
+	import { fadeVolume, playerTarget, loadPlayer, type MusicPlayer } from '$lib/youtube-player';
+
+	let {
+		eventCode,
+		musicUrl,
+		onSaved,
+	}: { eventCode: string; musicUrl: string | null; onSaved: (url: string | null) => void } =
+		$props();
+	const video = $derived(youtubeVideo(musicUrl ?? ''));
+	const storageKey = $derived(`karaoke-music:${eventCode}:${musicUrl}`);
+	let settings: HTMLDialogElement;
+	let input = $state('');
+	let saving = $state(false);
+	let error = $state('');
+	let position = $state(0);
+	let open = $state(false);
+	let status = $state('');
+	let container = $state<HTMLDivElement>();
+	let player: MusicPlayer | undefined;
+	let attempt = 0;
+	let started = $state(false);
+	let fadingOut = $state(false);
+	let cancelFade: (() => void) | undefined;
+	let targetVolume: number | undefined;
+	let playing = false;
+	let ready = false;
+
+	function pauseAndHide() {
+		if (!player || !playing || fadingOut) {
+			hide();
+			return;
+		}
+		const volume = player.getVolume();
+		// A quick pause during fade-in should keep the original listening level.
+		if (!cancelFade) targetVolume = volume;
+		cancelFade?.();
+		fadingOut = true;
+		cancelFade = fadeVolume(player, volume, 0, () => hide());
+	}
+
+	function remember(time: number) {
+		if (!Number.isFinite(time) || time < 0) return;
+		position = Math.floor(time);
+		try {
+			if (position) localStorage.setItem(storageKey, String(position));
+			else localStorage.removeItem(storageKey);
+		} catch {
+			/* In-memory resume still works without storage. */
+		}
+	}
+
+	function checkpoint() {
+		if (player && started) remember(player.getCurrentTime());
+	}
+
+	function hide(ended = false) {
+		attempt++;
+		if (player && started && !cancelFade) targetVolume = player.getVolume();
+		cancelFade?.();
+		cancelFade = undefined;
+		fadingOut = false;
+		playing = false;
+		if (ended) remember(0);
+		else checkpoint();
+		started = false;
+		if (ready && player && targetVolume !== undefined) {
+			// Restore the slider only after pausing so the next embed doesn't inherit silence.
+			player.pauseVideo();
+			player.setVolume(targetVolume);
+		}
+		ready = false;
+		player?.destroy();
+		player = undefined;
+		open = false;
+		status = '';
+	}
+
+	onMount(() => {
+		try {
+			const time = Number(localStorage.getItem(storageKey));
+			if (Number.isSafeInteger(time) && time > 0 && (!video?.end || time < video.end))
+				position = time;
+		} catch {
+			/* Storage may be disabled. */
+		}
+		return () => hide();
+	});
+
+	async function play() {
+		if (!video || open) return;
+		const current = ++attempt;
+		open = true;
+		status = 'Loading YouTube…';
+		try {
+			await tick();
+			const api = await loadPlayer();
+			if (current !== attempt || !container) return;
+			player = new api.Player(playerTarget(container), {
+				width: '100%',
+				height: '100%',
+				videoId: video.id,
+				playerVars: {
+					origin: window.location.origin,
+					playsinline: 1,
+					start: position || video.start,
+					...(video.end && { end: video.end }),
+				},
+				events: {
+					onReady() {
+						if (current !== attempt) return;
+						status = '';
+						if (!player) return;
+						ready = true;
+						targetVolume ??= player.getVolume();
+						player.setVolume(0);
+						player.playVideo();
+					},
+					onStateChange({ data }) {
+						if (current !== attempt) return;
+						if (data === 0) {
+							hide(true);
+							return;
+						}
+						if (!player || fadingOut) return;
+						if (data === 1) {
+							if (!started && targetVolume !== undefined) {
+								cancelFade = fadeVolume(player, 0, targetVolume, () => {
+									cancelFade = undefined;
+								});
+							}
+							started = true;
+							playing = true;
+							status = '';
+						} else if (data === 2 && started) {
+							playing = false;
+							if (cancelFade && targetVolume !== undefined) {
+								cancelFade();
+								cancelFade = undefined;
+								player.setVolume(targetVolume);
+							}
+							checkpoint();
+						}
+					},
+					onAutoplayBlocked() {
+						if (current === attempt) status = 'Press Play in the video.';
+					},
+					onError() {
+						if (current === attempt) status = 'Can’t embed this video. Try another link.';
+					},
+				},
+			});
+		} catch {
+			if (current === attempt) status = 'YouTube unavailable. Close and try again.';
+		}
+	}
+
+	function configure() {
+		input = musicUrl ?? '';
+		error = '';
+		settings.showModal();
+	}
+
+	const save: SubmitFunction = () => {
+		saving = true;
+		error = '';
+		return async ({ result }) => {
+			saving = false;
+			if (
+				result.type !== 'success' ||
+				!result.data ||
+				!(typeof result.data.musicUrl === 'string' || result.data.musicUrl === null)
+			) {
+				error =
+					result.type === 'failure' && typeof result.data?.error === 'string'
+						? result.data.error
+						: 'Could not save the video. Try again.';
+				return;
+			}
+			settings.close();
+			onSaved(result.data.musicUrl);
+		};
+	};
+</script>
+
+<svelte:window onpagehide={checkpoint} />
+
+<dialog
+	bind:this={settings}
+	aria-labelledby="music-title"
+	class="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-gray-700 bg-gray-900 p-5 text-gray-100 backdrop:bg-black/60"
+>
+	<form method="POST" action="?/saveMusic" use:enhance={save}>
+		<fieldset disabled={saving} class="space-y-4">
+			<legend id="music-title" class="mb-3 text-lg font-semibold">Background music</legend>
+			<p class="text-sm text-gray-400">
+				Play music between singers from this queue. The video stays off the audience display.
+			</p>
+			<label class="block text-sm"
+				>YouTube video link
+				<input
+					type="url"
+					name="musicUrl"
+					bind:value={input}
+					placeholder="https://www.youtube.com/watch?v=…"
+					class="mt-2 w-full rounded border-gray-700 bg-gray-950 px-3 py-2 text-base focus:border-purple-500 focus:ring-purple-500"
+				/>
+			</label>
+			<p class="text-xs text-gray-400">
+				A shared link with a start time works too. Clear the link and save to remove it.
+			</p>
+			{#if error}<p role="alert" class="text-sm text-red-300">{error}</p>{/if}
+			<div class="flex justify-end gap-2">
+				<button
+					type="button"
+					class="rounded px-3 py-2 hover:bg-gray-800"
+					onclick={() => settings.close()}>Cancel</button
+				>
+				<button class="rounded bg-purple-700 px-4 py-2 font-medium hover:bg-purple-600"
+					>{saving ? 'Saving…' : 'Save'}</button
+				>
+			</div>
+		</fieldset>
+	</form>
+</dialog>
+
+<div
+	class={[
+		'shrink-0 border-t border-gray-800 bg-gray-900 text-sm',
+		open &&
+			'min-[1360px]:fixed min-[1360px]:right-4 min-[1360px]:bottom-4 min-[1360px]:w-92 min-[1360px]:overflow-hidden min-[1360px]:rounded-xl min-[1360px]:border min-[1360px]:shadow-2xl',
+	]}
+>
+	<div class="flex items-center gap-2 px-3 py-2">
+		<Music class="size-4 shrink-0 text-purple-300" />
+		{#if open}
+			<span role="status" class="flex-1 text-xs"
+				>{fadingOut ? 'Fading out…' : status || 'Background music'}</span
+			>
+			<button
+				class="flex shrink-0 items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
+				onclick={pauseAndHide}
+			>
+				{#if fadingOut}<X class="size-4" /> Stop now{:else if started}<Pause class="size-4" /> Pause &amp;
+					hide{:else}<X class="size-4" /> Close{/if}
+			</button>
+		{:else if video}
+			<span class="flex-1 truncate">Background music</span>
+			{#if position}
+				<button
+					aria-label="Reset playback position"
+					title="Reset playback position"
+					class="rounded p-2 hover:bg-gray-800"
+					onclick={() => remember(0)}><RotateCcw class="size-4" /></button
+				>
+			{/if}
+			<button
+				class="flex shrink-0 items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
+				onclick={play}
+			>
+				<Play class="size-4" />{position
+					? `Resume ${Math.floor(position / 60)}:${String(position % 60).padStart(2, '0')}`
+					: 'Play'}
+			</button>
+			<button
+				class="rounded p-2 hover:bg-gray-800"
+				aria-label="Change background music"
+				title="Change background music"
+				onclick={configure}><Settings2 class="size-5" /></button
+			>
+		{:else}
+			<button class="flex-1 py-1 text-left text-gray-300 hover:text-white" onclick={configure}
+				>Set background music</button
+			>
+		{/if}
+	</div>
+	{#if open}
+		<div class="mx-auto h-[202px] w-full max-w-[360px] bg-black" bind:this={container}></div>
+	{/if}
+</div>

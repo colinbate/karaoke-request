@@ -1,3 +1,4 @@
+import { youtubeVideo } from '$lib/youtube';
 import { isDisplayColors } from '$lib/display';
 import type { PageServerLoad, Actions } from './$types';
 import {
@@ -16,6 +17,24 @@ export const load: PageServerLoad = ({ locals, params, url }) =>
 	getQueueData(locals.db, params.eventCode, url);
 
 export const actions: Actions = {
+	saveMusic: async ({ request, locals, params }) => {
+		const { eventCode } = params;
+		const input = (await request.formData()).get('musicUrl');
+		if (!CODE_REGEX.test(eventCode) || typeof input !== 'string')
+			return fail(400, { error: 'Invalid event or video.' });
+		const video = youtubeVideo(input.trim());
+		if (input.trim() && !video)
+			return fail(400, { error: 'Use a YouTube video link, optionally with a start time.' });
+		const musicUrl = video?.url ?? null;
+		const [saved] = await locals.db
+			.update(events)
+			.set({ musicUrl })
+			.where(eq(events.code, eventCode))
+			.returning({ code: events.code });
+		if (!saved) return fail(404, { error: 'Event not found.' });
+		return { success: true, musicUrl };
+	},
+
 	saveDisplayColors: async ({ request, locals, params }) => {
 		const { eventCode } = params;
 		const colors = (await request.formData()).getAll('color');

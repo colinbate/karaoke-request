@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const activeEvents = await locals.db
-		.select()
+		.select({ id: events.id, code: events.code, name: events.name })
 		.from(events)
 		.where(eq(events.status, 'active'))
 		.all();
