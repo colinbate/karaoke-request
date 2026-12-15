@@ -126,6 +126,21 @@
 		return () => window.removeEventListener('storage', syncSaved);
 	});
 
+	let playlistMenu = $state<HTMLDetailsElement>();
+
+	function dismissPlaylists(event: Event) {
+		if (playlistMenu?.open && !playlistMenu.contains(event.target as Node)) {
+			playlistMenu.open = false;
+		}
+	}
+
+	function handleEscape(event: KeyboardEvent) {
+		if (event.key === 'Escape' && playlistMenu?.open) {
+			playlistMenu.open = false;
+			playlistMenu.querySelector('summary')?.focus();
+		}
+	}
+
 	let search = $state('');
 	let debouncedSearch = new Debounced(() => search, 150);
 	let selectedStyle = $state('');
@@ -200,7 +215,7 @@
 	let page = $state(0);
 	let rowHeight = 61;
 	let headerHeight = $state(51);
-	let featuredHeight = $state(0);
+
 	let noticeHeight = $state(0);
 	let filterFooterHeight = 150;
 
@@ -208,8 +223,7 @@
 		Math.max(
 			1,
 			Math.floor(
-				((innerHeight.current ?? 600) -
-					(headerHeight + filterFooterHeight + featuredHeight + noticeHeight)) /
+				((innerHeight.current ?? 600) - (headerHeight + filterFooterHeight + noticeHeight)) /
 					rowHeight
 			)
 		)
@@ -327,6 +341,8 @@
 		return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 	}
 </script>
+
+<svelte:window onclick={dismissPlaylists} onfocusin={dismissPlaylists} onkeydown={handleEscape} />
 
 <svelte:head>
 	<title>{playlist ? playlist.title + ' · ' : ''}{data.eventName}</title>
@@ -524,68 +540,85 @@
 				</form>
 			</section>
 		{:else}
-			<div class="shrink-0" bind:clientHeight={featuredHeight}>
-				{#if !data.readonly}
-					<a
-						href={resolve(`/event/${eventCode}?playlist=saved`)}
-						class="flex items-center gap-2 border-b border-purple-900/60 bg-purple-950/40 px-4 py-2.5 text-sm text-purple-200 hover:bg-purple-900/50"
-					>
-						<Bookmark class="size-4 fill-current" /> <span class="font-medium">My saved songs</span>
-						<span class="ml-auto">{saved.length || 'Tap a bookmark to save'}</span>
-						<ChevronRight class="size-4" />
-					</a>
-				{/if}
-				{#if data.featuredLists.length}
-					<nav aria-label="Featured playlists" class="border-b border-gray-800 px-4 py-3">
-						<h2 class="mb-2 text-sm font-semibold text-purple-200">Featured playlists</h2>
-						<div class="grid max-h-[24dvh] gap-2 overflow-y-auto sm:grid-cols-2">
-							{#each data.featuredLists as list (list.id)}
-								<a
-									href={resolve(`/event/${route.params.eventCode}?playlist=${list.id}`)}
-									class="flex items-center gap-3 rounded-lg border border-purple-700 bg-purple-950/50 px-3 py-3 hover:bg-purple-900/60"
-								>
-									<ListMusic class="size-5 shrink-0 text-purple-300" />
-									<span class="min-w-0 flex-1 font-medium wrap-anywhere">{list.title}</span>
-									<span class="text-xs text-purple-200"
-										>{list.songs.length} {list.songs.length === 1 ? 'song' : 'songs'}</span
-									>
-									<ChevronRight class="size-4 shrink-0 text-purple-300" />
-								</a>
-							{/each}
-						</div>
-					</nav>
-				{/if}
-			</div>
 			<!-- Search and filters -->
 			<div class="space-y-2 border-b border-gray-800 px-4 py-3">
-				<div class="relative">
-					<input
-						bind:this={ffield}
-						type="search"
-						bind:value={search}
-						placeholder="Search by title or artist..."
-						class="w-full rounded bg-gray-800 py-2 pr-12 pl-3 placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:outline-none"
-					/>
-					{#if search}
-						<button
-							aria-label="Clear text"
-							onclick={() => ((search = ''), ffield?.focus())}
-							class="absolute inset-y-0 right-0 flex w-10 items-center justify-center"
-							><svg
-								xmlns="http://www.w3.org/2000/svg"
-								fill="none"
-								viewBox="0 0 24 24"
-								stroke-width="1.5"
-								stroke="currentColor"
-								class="size-6"
+				<div class="flex items-center gap-2">
+					<div class="relative min-w-0 flex-1">
+						<input
+							bind:this={ffield}
+							type="search"
+							bind:value={search}
+							placeholder="Search by title or artist..."
+							class="w-full rounded bg-gray-800 py-2 pr-12 pl-3 placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:outline-none"
+						/>
+						{#if search}
+							<button
+								aria-label="Clear text"
+								onclick={() => ((search = ''), ffield?.focus())}
+								class="absolute inset-y-0 right-0 flex w-10 items-center justify-center"
+								><svg
+									xmlns="http://www.w3.org/2000/svg"
+									fill="none"
+									viewBox="0 0 24 24"
+									stroke-width="1.5"
+									stroke="currentColor"
+									class="size-6"
+								>
+									<path
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										d="m9.75 9.75 4.5 4.5m0-4.5-4.5 4.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
+									/>
+								</svg>
+							</button>
+						{/if}
+					</div>
+					{#if !data.readonly || data.featuredLists.length}
+						<details class="group relative shrink-0" bind:this={playlistMenu}>
+							<summary
+								aria-label="Playlists"
+								title="Playlists"
+								class="flex h-11 cursor-pointer list-none items-center justify-center gap-2 rounded border border-purple-700 bg-purple-950/50 px-3 text-purple-200 group-open:bg-purple-800 hover:bg-purple-900/60 [&::-webkit-details-marker]:hidden"
 							>
-								<path
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									d="m9.75 9.75 4.5 4.5m0-4.5-4.5 4.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
-								/>
-							</svg>
-						</button>
+								<ListMusic class="size-5" />
+								<span class="hidden text-sm font-medium sm:inline">Playlists</span>
+							</summary>
+							<nav
+								aria-label="Playlists"
+								class="absolute top-full right-0 z-20 mt-2 max-h-[50dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-lg border border-gray-700 bg-gray-900 text-sm shadow-xl shadow-black/50"
+							>
+								{#if !data.readonly}
+									<a
+										href={resolve(`/event/${eventCode}?playlist=saved`)}
+										class="flex items-center gap-3 px-4 py-3 text-purple-200 hover:bg-gray-800"
+									>
+										<Bookmark class="size-5 shrink-0 fill-current" />
+										<span class="flex-1 font-medium">My saved songs</span>
+										<span class="text-xs"
+											>{saved.length} {saved.length === 1 ? 'song' : 'songs'}</span
+										>
+										<ChevronRight class="size-4 shrink-0" />
+									</a>
+								{/if}
+								{#if data.featuredLists.length}
+									{#if !data.readonly}<hr class="border-gray-700" />{/if}
+									<h2 class="px-4 pt-3 font-semibold text-purple-200">Featured playlists</h2>
+									{#each data.featuredLists as list (list.id)}
+										<a
+											href={resolve(`/event/${eventCode}?playlist=${list.id}`)}
+											class="flex items-center gap-3 px-4 py-3 hover:bg-gray-800"
+										>
+											<ListMusic class="size-5 shrink-0 text-purple-300" />
+											<span class="min-w-0 flex-1 font-medium wrap-anywhere">{list.title}</span>
+											<span class="text-xs text-purple-200"
+												>{list.songs.length} {list.songs.length === 1 ? 'song' : 'songs'}</span
+											>
+											<ChevronRight class="size-4 shrink-0 text-purple-300" />
+										</a>
+									{/each}
+								{/if}
+							</nav>
+						</details>
 					{/if}
 				</div>
 				<div class="flex items-center gap-2">
