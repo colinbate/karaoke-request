@@ -18,7 +18,7 @@ type PlayerAPI = {
 			events: {
 				onReady(): void;
 				onStateChange(event: { data: number }): void;
-				onError(): void;
+				onError(event: { data: number }): void;
 				onAutoplayBlocked(): void;
 			};
 		}
@@ -57,6 +57,19 @@ export function loadPlayer(): Promise<PlayerAPI> {
 		document.head.appendChild(script);
 	});
 	return pending;
+}
+
+// YouTube's documented onError codes. 101 and 150 mean the owner blocks embedding;
+// others (notably 5) can happen mid-song and are worth one resume.
+export function playerErrorMessage(code: number) {
+	if (code === 100) return 'This video is private or was removed.';
+	if (code === 101 || code === 150) return 'This video’s owner doesn’t allow embedding.';
+	if (code === 2) return 'YouTube rejected this link. Check it and try again.';
+	return `YouTube stopped playback (error ${code}). Close and press Play to resume.`;
+}
+
+export function shouldResume(code: number, started: boolean, lastResume: number, now: number) {
+	return started && ![2, 100, 101, 150].includes(code) && now - lastResume > 30000;
 }
 
 // The iframe API replaces its target. Keep the Svelte-owned container intact.

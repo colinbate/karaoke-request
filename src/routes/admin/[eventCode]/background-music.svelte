@@ -4,7 +4,14 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { Music, Pause, Play, Settings2, RotateCcw, X } from '@lucide/svelte';
 	import { youtubeVideo } from '$lib/youtube';
-	import { fadeVolume, playerTarget, loadPlayer, type MusicPlayer } from '$lib/youtube-player';
+	import {
+		fadeVolume,
+		playerErrorMessage,
+		playerTarget,
+		loadPlayer,
+		shouldResume,
+		type MusicPlayer,
+	} from '$lib/youtube-player';
 
 	let {
 		eventCode,
@@ -13,7 +20,8 @@
 	}: { eventCode: string; musicUrl: string | null; onSaved: (url: string | null) => void } =
 		$props();
 	const video = $derived(youtubeVideo(musicUrl ?? ''));
-	const storageKey = $derived(`karaoke-music:${eventCode}:${musicUrl}`);
+	const keyFor = (url: string | null) => `karaoke-music:${eventCode}:${url}`;
+	const storageKey = $derived(keyFor(musicUrl));
 	let settings: HTMLDialogElement;
 	let input = $state('');
 	let saving = $state(false);
@@ -30,6 +38,7 @@
 	let targetVolume: number | undefined;
 	let playing = false;
 	let ready = false;
+	let lastResume = 0;
 
 	function pauseAndHide() {
 		if (!player || !playing || fadingOut) {
@@ -150,8 +159,17 @@
 					onAutoplayBlocked() {
 						if (current === attempt) status = 'Press Play in the video.';
 					},
-					onError() {
-						if (current === attempt) status = 'Can’t embed this video. Try another link.';
+					onError({ data }) {
+						if (current !== attempt) return;
+						console.warn('YouTube player error', data);
+						if (shouldResume(data, started, lastResume, Date.now())) {
+							// Rebuild the player at the saved position, as pressing Resume would.
+							lastResume = Date.now();
+							hide();
+							play();
+							return;
+						}
+						status = playerErrorMessage(data);
 					},
 				},
 			});
@@ -183,6 +201,15 @@
 				return;
 			}
 			settings.close();
+			if (result.data.musicUrl !== musicUrl) {
+				// A newly entered link starts from the top, even one played before.
+				try {
+					localStorage.removeItem(storageKey);
+					localStorage.removeItem(keyFor(result.data.musicUrl));
+				} catch {
+					/* Storage may be disabled. */
+				}
+			}
 			onSaved(result.data.musicUrl);
 		};
 	};
