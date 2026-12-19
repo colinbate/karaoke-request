@@ -27,6 +27,7 @@ export const eventSingers = sqliteTable(
 			.references(() => events.code, { onDelete: 'cascade' }),
 		nameKey: text('name_key').notNull(),
 		name: text('name').notNull(),
+		extraCount: integer('extra_count').notNull().default(0),
 		regular: integer('regular', { mode: 'boolean' }).notNull().default(false),
 	},
 	(table) => [primaryKey({ columns: [table.eventCode, table.nameKey] })]
@@ -38,6 +39,7 @@ export const manualPerformances = sqliteTable('manual_performances', {
 		.notNull()
 		.references(() => events.code, { onDelete: 'cascade' }),
 	name: text('name').notNull(),
+	counted: integer('counted', { mode: 'boolean' }).notNull().default(true),
 	sangAt: text('sang_at')
 		.notNull()
 		.default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
@@ -45,12 +47,13 @@ export const manualPerformances = sqliteTable('manual_performances', {
 
 export const requests = sqliteTable('requests', {
 	id: integer('id').primaryKey(),
+	counted: integer('counted', { mode: 'boolean' }).notNull().default(true),
 	queuePosition: integer('queue_position'),
 	sessionId: text('session_id').notNull(),
 	name: text('name').notNull(),
 	title: text('title').notNull(),
 	artist: text('artist').notNull(),
-	status: text('status').notNull().default('pending').$type<'pending' | 'done'>(),
+	status: text('status').notNull().default('pending').$type<'pending' | 'done' | 'removed'>(),
 	fromRandomList: integer('from_random_list').notNull().default(0),
 	randomListTitle: text('random_list_title'),
 	randomListKind: text('random_list_kind').$type<'song' | 'artist'>(),

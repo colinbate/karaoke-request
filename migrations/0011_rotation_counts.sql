@@ -1,0 +1,3 @@
+ALTER TABLE event_singers ADD COLUMN extra_count INTEGER NOT NULL DEFAULT 0 CHECK (extra_count >= 0);
+ALTER TABLE requests ADD COLUMN counted INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE manual_performances ADD COLUMN counted INTEGER NOT NULL DEFAULT 1;

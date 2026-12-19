@@ -1,7 +1,8 @@
 <script lang="ts">
+	import ConfirmAction from './confirm-action.svelte';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import { Star, X, ArrowRight, Users } from '@lucide/svelte';
+	import { Star, Pencil, X, ArrowRight, Users } from '@lucide/svelte';
 	import { singerKey } from '$lib/rotation';
 	import type { PageData } from './$types';
 
@@ -16,6 +17,50 @@
 	} = $props();
 
 	let dialog: HTMLDialogElement;
+	let editor: HTMLDialogElement;
+	let source = $state('');
+	let previous = $state(0);
+	let count = $state<number | undefined>(0);
+	let renamed = $state('');
+	let target = $state('');
+	let editError = $state('');
+	const others = $derived(
+		singers
+			.filter((s) => singerKey(s.name) !== singerKey(source))
+			.sort((a, b) => a.name.localeCompare(b.name))
+	);
+
+	const edit: SubmitFunction = async ({ formData, cancel }) => {
+		const merge = formData.get('op') === 'merge';
+		const destination = merge ? target : formData.get('op') === 'count' ? source : renamed.trim();
+		if (
+			busy ||
+			!destination ||
+			(merge &&
+				!(await confirmation.ask(
+					`Merge ${source} into ${destination}?`,
+					'This combines both singers’ requests and song counts. You can’t undo this merge.'
+				)))
+		) {
+			cancel();
+			return;
+		}
+		busy = true;
+		editError = '';
+		return async ({ result }) => {
+			if (result.type === 'success') {
+				editor.close();
+			} else {
+				editError =
+					result.type === 'failure' && typeof result.data?.error === 'string'
+						? result.data.error
+						: 'Could not confirm the change. Check the rotation.';
+			}
+			await refresh();
+			busy = false;
+		};
+	};
+
 	let regulars = $state(false);
 	let name = $state('');
 	let busy = $state(false);
@@ -44,7 +89,10 @@
 			busy = false;
 		};
 	};
+	let confirmation: ConfirmAction;
 </script>
+
+<ConfirmAction bind:this={confirmation} action="Merge singers" />
 
 <button
 	type="button"
@@ -146,7 +194,9 @@
 										hour: 'numeric',
 										minute: '2-digit',
 									})
-								: 'Not yet sung'}
+								: singer.count
+									? 'Last time unknown'
+									: 'Not yet sung'}
 						</p>
 						{#if singer.nextRequest}
 							{@const next = singer.nextRequest}
@@ -165,6 +215,19 @@
 							</button>
 						{/if}
 					</div>
+					<button
+						type="button"
+						disabled={busy}
+						aria-label={`Edit ${singer.name}`}
+						title="Edit singer"
+						class="grid size-9 shrink-0 place-items-center rounded text-gray-400 hover:bg-gray-800 hover:text-white"
+						onclick={() => {
+							source = renamed = singer.name;
+							previous = count = singer.count;
+							target = message = error = editError = '';
+							editor.showModal();
+						}}><Pencil class="size-4" /></button
+					>
 					<div class="space-y-1 text-center">
 						<form method="POST" action="?/singer" use:enhance={save}>
 							<input type="hidden" name="name" value={singer.name} />
@@ -199,4 +262,114 @@
 			{/each}
 		</ol>
 	</div>
+</dialog>
+
+<dialog
+	bind:this={editor}
+	aria-labelledby="edit-title"
+	class="m-auto w-[calc(100%-2rem)] max-w-sm space-y-4 rounded-xl border border-gray-700 bg-gray-950 p-4 text-gray-100 backdrop:bg-black/70"
+>
+	<div class="flex items-center justify-between gap-2">
+		<h2 id="edit-title" class="text-lg font-semibold wrap-anywhere">Edit {source}</h2>
+		<button
+			type="button"
+			aria-label="Close singer editor"
+			class="rounded p-2 hover:bg-gray-800"
+			onclick={() => editor.close()}><X class="size-5" /></button
+		>
+	</div>
+	<form method="POST" action="?/editSinger" use:enhance={edit} class="flex items-end gap-2 text-sm">
+		<input type="hidden" name="name" value={source} />
+		<label class="min-w-0 flex-1"
+			>Singer name
+			<input
+				name="destination"
+				required
+				bind:value={renamed}
+				class="mt-1 block w-full rounded border-gray-700 bg-gray-900 text-sm"
+			/>
+		</label>
+		<button
+			name="op"
+			value="rename"
+			disabled={busy || !renamed.trim() || renamed.trim() === source}
+			class="rounded bg-purple-700 px-3 py-2.5 hover:bg-purple-600 disabled:opacity-50"
+			>Rename</button
+		>
+	</form>
+	<form
+		method="POST"
+		action="?/editSinger"
+		use:enhance={edit}
+		class="space-y-2 border-t border-gray-800 pt-4 text-sm"
+	>
+		<input type="hidden" name="name" value={source} />
+		<input type="hidden" name="previous" value={previous} />
+		<div class="flex items-end gap-2">
+			<label class="min-w-0 flex-1"
+				>Song count
+				<input
+					type="number"
+					name="count"
+					min="0"
+					step="1"
+					required
+					inputmode="numeric"
+					bind:value={count}
+					class="mt-1 block w-full rounded border-gray-700 bg-gray-900 text-sm"
+				/>
+			</label>
+			<button
+				name="op"
+				value="count"
+				disabled={busy ||
+					count === previous ||
+					count === undefined ||
+					count < 0 ||
+					!Number.isSafeInteger(count)}
+				class="rounded bg-purple-700 px-3 py-2.5 hover:bg-purple-600 disabled:opacity-50"
+				>Save count</button
+			>
+		</div>
+		<p class="text-xs text-gray-400">
+			Lowering the count skips the latest turns in rotation. Completed songs stay in history.
+		</p>
+	</form>
+	{#if others.length}
+		<form
+			method="POST"
+			action="?/editSinger"
+			use:enhance={edit}
+			class="space-y-2 border-t border-gray-800 pt-4 text-sm"
+		>
+			<input type="hidden" name="name" value={source} />
+			<div class="flex items-end gap-2">
+				<label class="min-w-0 flex-1"
+					>Merge into
+					<select
+						name="destination"
+						required
+						bind:value={target}
+						class="mt-1 block w-full rounded border-gray-700 bg-gray-900 text-sm"
+					>
+						<option value="">Choose a singer</option>
+						{#each others as singer (singer.name)}
+							<option value={singer.name}>{singer.name}</option>
+						{/each}
+					</select>
+				</label>
+				<button
+					name="op"
+					value="merge"
+					disabled={busy || !target}
+					class="rounded bg-purple-700 px-3 py-2.5 hover:bg-purple-600 disabled:opacity-50"
+					>Merge</button
+				>
+			</div>
+			<p class="text-xs text-gray-400">
+				Keeps the selected name and combines both singers’ requests, song counts and regular status.
+			</p>
+		</form>
+	{/if}
+	{#if editError}<p role="alert" class="text-sm text-red-300">{editError}</p>{/if}
 </dialog>

@@ -1,4 +1,4 @@
-import { singerKey, moveRequest } from '$lib/rotation';
+import { singerKey, moveRequest, planCountChange, planSingerEdit } from '$lib/rotation';
 import { youtubeVideo } from '$lib/youtube';
 import { isDisplayColors } from '$lib/display';
 import type { PageServerLoad, Actions } from './$types';
@@ -11,7 +11,7 @@ import {
 	events,
 	requests,
 } from '$lib/server/db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, ne, sql } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 import { CODE_REGEX } from '$lib/types';
 import { getQueueData } from '$lib/server/queue';
@@ -127,6 +127,125 @@ export const actions: Actions = {
 		return { success: true };
 	},
 
+	editSinger: async ({ request, params, locals }) => {
+		const { eventCode } = params;
+		const form = await request.formData();
+		const source = form.get('name');
+		const op = form.get('op');
+		const destination = op === 'count' ? source : form.get('destination');
+		if (
+			!CODE_REGEX.test(eventCode) ||
+			typeof source !== 'string' ||
+			typeof destination !== 'string' ||
+			(op !== 'rename' && op !== 'merge' && op !== 'count')
+		)
+			return fail(400, { error: 'Invalid singer change.' });
+
+		const db = locals.db;
+		const [roster, songs, manual] = await db.batch([
+			db.select().from(eventSingers).where(eq(eventSingers.eventCode, eventCode)),
+			db
+				.select({
+					id: requests.id,
+					name: requests.name,
+					status: requests.status,
+					counted: requests.counted,
+					updatedAt: requests.updatedAt,
+				})
+				.from(requests)
+				.where(and(eq(requests.eventCode, eventCode), ne(requests.status, 'removed'))),
+			db.select().from(manualPerformances).where(eq(manualPerformances.eventCode, eventCode)),
+		]);
+		const edit = planSingerEdit(
+			roster,
+			[...songs, ...manual],
+			source,
+			destination,
+			op === 'count' ? 'rename' : op
+		);
+		if ('error' in edit) return fail(409, { error: edit.error });
+
+		const { from, to, name, regular, extraCount } = edit;
+		if (op === 'count') {
+			const input = form.get('count');
+			const desired = Number(input);
+			if (typeof input !== 'string' || !/^\d+$/.test(input) || !Number.isSafeInteger(desired))
+				return fail(400, { error: 'Enter a whole number of songs, zero or higher.' });
+			const plan = planCountChange(
+				name,
+				desired,
+				extraCount,
+				songs.filter((song) => song.status === 'done'),
+				manual
+			);
+			if (String(plan.current) !== form.get('previous'))
+				return fail(409, { error: 'The count changed. Reopen the singer editor to try again.' });
+			await db.batch([
+				db
+					.insert(eventSingers)
+					.values({ eventCode, nameKey: from, name, extraCount: plan.extraCount })
+					.onConflictDoUpdate({
+						target: [eventSingers.eventCode, eventSingers.nameKey],
+						set: { extraCount: plan.extraCount },
+					}),
+				db
+					.update(requests)
+					.set({ counted: plan.counted })
+					.where(
+						and(
+							eq(requests.eventCode, eventCode),
+							eq(requests.status, 'done'),
+							sql`${requests.id} IN (SELECT value FROM json_each(${JSON.stringify(plan.requestIds)}))`
+						)
+					),
+				db
+					.update(manualPerformances)
+					.set({ counted: plan.counted })
+					.where(
+						and(
+							eq(manualPerformances.eventCode, eventCode),
+							sql`${manualPerformances.id} IN (SELECT value FROM json_each(${JSON.stringify(plan.manualIds)}))`
+						)
+					),
+			]);
+			return { success: true };
+		}
+
+		// Only change names. In particular, updatedAt is the time a completed song was sung.
+		const aliases = JSON.stringify(edit.aliases);
+		await db.batch([
+			db
+				.update(requests)
+				.set({ name })
+				.where(
+					and(
+						eq(requests.eventCode, eventCode),
+						sql`${requests.name} IN (SELECT value FROM json_each(${aliases}))`
+					)
+				),
+			db
+				.update(manualPerformances)
+				.set({ name })
+				.where(
+					and(
+						eq(manualPerformances.eventCode, eventCode),
+						sql`${manualPerformances.name} IN (SELECT value FROM json_each(${aliases}))`
+					)
+				),
+			db
+				.delete(eventSingers)
+				.where(and(eq(eventSingers.eventCode, eventCode), eq(eventSingers.nameKey, from))),
+			db
+				.insert(eventSingers)
+				.values({ eventCode, nameKey: to, name, regular, extraCount })
+				.onConflictDoUpdate({
+					target: [eventSingers.eventCode, eventSingers.nameKey],
+					set: { name, regular, extraCount },
+				}),
+		]);
+		return { success: true };
+	},
+
 	undoPerformance: async ({ request, params, locals }) => {
 		const id = Number((await request.formData()).get('id'));
 		if (!CODE_REGEX.test(params.eventCode) || !Number.isSafeInteger(id) || id <= 0)
@@ -177,20 +296,22 @@ export const actions: Actions = {
 			!CODE_REGEX.test(params.eventCode) ||
 			!Number.isSafeInteger(id) ||
 			id <= 0 ||
-			(status !== 'done' && status !== 'pending')
+			(status !== 'done' && status !== 'pending' && status !== 'removed')
 		)
 			return fail(400, { error: 'Invalid request status.' });
 		const updatedAt = new Date().toISOString();
-		await locals.db
+		const [changed] = await locals.db
 			.update(requests)
-			.set({ status, updatedAt })
+			.set({ status, updatedAt, counted: true })
 			.where(
 				and(
 					eq(requests.eventCode, params.eventCode),
 					eq(requests.id, id),
-					eq(requests.status, status === 'done' ? 'pending' : 'done')
+					eq(requests.status, status === 'pending' ? 'done' : 'pending')
 				)
-			);
+			)
+			.returning({ id: requests.id });
+		if (!changed) return fail(409, { error: 'That request has already changed. Check the queue.' });
 
 		return { success: true };
 	},

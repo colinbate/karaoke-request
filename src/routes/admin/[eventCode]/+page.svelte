@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ConfirmAction from './confirm-action.svelte';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
@@ -36,6 +37,7 @@
 		Palette,
 		Plus,
 		RefreshCw,
+		Trash2,
 		SquareArrowOutUpRight,
 		X,
 	} from '@lucide/svelte';
@@ -82,7 +84,20 @@
 	let actionError = $state('');
 	let queuePoller: ReturnType<typeof createQueuePoller<PageData>> | undefined;
 
-	const enhanceQueue: SubmitFunction = ({ action }) => {
+	const enhanceQueue: SubmitFunction = async ({ action, formData, cancel }) => {
+		if (formData.get('status') === 'removed') {
+			const req = data.pending.find((row) => row.id === Number(formData.get('id')));
+			if (
+				!req ||
+				!(await confirmation.ask(
+					`Remove “${req.title}” for ${req.name}?`,
+					'This removes the song from the queue without counting a performance.'
+				))
+			) {
+				cancel();
+				return;
+			}
+		}
 		actionError = '';
 		return async ({ result, update }) => {
 			if (result.type === 'error') {
@@ -189,7 +204,14 @@
 		queuePoller = createQueuePoller<PageData>({
 			url: () => resolve(`/admin/${data.eventinfo.code}/queue`),
 			onData: (next) => {
-				if (next.eventinfo.code === data.eventinfo.code) data = next;
+				if (next.eventinfo.code !== data.eventinfo.code) return;
+				data = next;
+				const current = displayState.upNext;
+				if (current?.requestId) {
+					const song = [...next.pending, ...next.done].find((row) => row.id === current.requestId);
+					if (!song) clearUpNext();
+					else if (song.name !== current.singer) setUpNext(song);
+				}
 			},
 			onStale: (stale) => (queueStale = stale),
 			isActive: () => !document.hidden,
@@ -423,7 +445,10 @@
 			at,
 		});
 	}
+	let confirmation: ConfirmAction;
 </script>
+
+<ConfirmAction bind:this={confirmation} action="Remove song" destructive />
 
 <svelte:window ononline={resumeQueue} />
 <svelte:document onvisibilitychange={resumeQueue} />
@@ -1034,7 +1059,18 @@
 						</div>
 					</div>
 
-					<div class="flex shrink-0 flex-row gap-2">
+					<div class="grid shrink-0 grid-cols-2 gap-2 sm:flex">
+						<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
+							<input type="hidden" name="status" value="removed" />
+							<button
+								name="id"
+								value={req.id}
+								aria-label={`Remove ${req.title} for ${req.name} without counting it`}
+								title="Remove without counting"
+								class="grid size-8 place-items-center rounded text-gray-400 hover:bg-red-950 hover:text-red-300"
+								><Trash2 class="size-4" /></button
+							>
+						</form>
 						<CopyText text={`${req.title} ${req.artist}`} />
 						<button
 							type="button"

@@ -8,7 +8,7 @@ import {
 	randomLists,
 	requests,
 } from '$lib/server/db/schema';
-import { eq, and, desc, asc, sql } from 'drizzle-orm';
+import { eq, ne, and, desc, asc, sql } from 'drizzle-orm';
 import { CODE_REGEX, SESSION_KEY } from '$lib/types';
 import { getId } from '$lib/random';
 import { songValue, type RandomPickerList } from '$lib/random-lists';
@@ -150,7 +150,13 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 		locals.db
 			.select()
 			.from(requests)
-			.where(and(eq(requests.sessionId, sessionId), eq(requests.eventCode, eventCode)))
+			.where(
+				and(
+					eq(requests.sessionId, sessionId),
+					eq(requests.eventCode, eventCode),
+					ne(requests.status, 'removed')
+				)
+			)
 			.orderBy(desc(requests.createdAt)),
 		locals.db
 			.select({
