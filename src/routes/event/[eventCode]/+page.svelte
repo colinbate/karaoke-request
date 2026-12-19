@@ -2,6 +2,7 @@
 	import { page as route } from '$app/state';
 	import { ArrowLeft, Bookmark, ChevronRight, ListMusic } from '@lucide/svelte';
 	import { songValue } from '$lib/random-lists';
+	import { createSongSearch } from '$lib/song-search';
 	import { S, type Song } from '$lib/types';
 	import { innerHeight } from 'svelte/reactivity/window';
 	import { invalidateAll } from '$app/navigation';
@@ -170,6 +171,7 @@
 	let artistRollSource = $state<RandomSourceFormState | null>(null);
 	let styles: string[] = $state.raw([]);
 	let songs: Song[] = $state.raw([]);
+	const searchSongs = $derived(createSongSearch(songs));
 	let loading = $state(true);
 	// svelte-ignore non_reactive_update
 	let ffield: HTMLInputElement | undefined;
@@ -200,33 +202,7 @@
 		}
 	}
 
-	// Filter songs based on search and style
-	let filtered = $derived.by(() => {
-		const searchValue = debouncedSearch.current.trim();
-
-		if (!selectedStyle && !searchValue) {
-			return songs;
-		}
-		let results = songs;
-
-		if (selectedStyle) {
-			results = results.filter((s) => s[S.STYLES].includes(selectedStyle));
-			if (!searchValue) {
-				return results;
-			}
-		}
-
-		if (searchValue) {
-			const q = searchValue.toLowerCase();
-			results = results.filter(
-				(s) => s[S.TITLE].toLowerCase().includes(q) || s[S.ARTIST].toLowerCase().includes(q)
-			);
-		}
-
-		return results.toSorted(
-			(a, b) => a[S.ARTIST].localeCompare(b[S.ARTIST]) || a[S.TITLE].localeCompare(b[S.TITLE])
-		);
-	});
+	const filtered = $derived(searchSongs(debouncedSearch.current, selectedStyle));
 
 	// Pagination
 	let page = $state(0);
@@ -571,7 +547,7 @@
 							bind:this={ffield}
 							type="search"
 							bind:value={search}
-							placeholder="Search by title or artist..."
+							placeholder="Search by title, artist, or both"
 							class="w-full rounded bg-gray-800 py-2 pr-12 pl-3 placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:outline-none"
 						/>
 						{#if search}

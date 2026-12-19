@@ -9,6 +9,7 @@
 	import { singerKey } from '$lib/rotation';
 	import { createQueuePoller } from '$lib/queue-poller';
 	import EventStatus from '$lib/comp/event-status.svelte';
+	import { createSongSearch } from '$lib/song-search';
 	import { S, type Song } from '$lib/types';
 	import { randomListBadgeLabel, type RandomListItem } from '$lib/random-lists';
 	import {
@@ -135,6 +136,7 @@
 	let storedDisplayState = $state<DisplayState | null>(null);
 	let channel: BroadcastChannel | null = null;
 	let songs: Song[] = $state.raw([]);
+	const searchSongs = $derived(createSongSearch(songs));
 	let manualName = $state('');
 	let manualSearch = $state('');
 	let selectedManualSong = $state<ManualSong | null>(null);
@@ -179,18 +181,12 @@
 		data.adminSongLists.find((list) => list.id === selectedManualListId) ?? null
 	);
 	const manualSearchResults = $derived.by(() => {
-		const query = manualSearch.trim().toLowerCase();
+		const query = manualSearch.trim();
 		if (!query || selectedManualSong) {
 			return [];
 		}
 
-		return songs
-			.filter(
-				(song) =>
-					song[S.TITLE].toLowerCase().includes(query) ||
-					song[S.ARTIST].toLowerCase().includes(query)
-			)
-			.slice(0, 6);
+		return searchSongs(query).slice(0, 6);
 	});
 	const manualTitle = $derived(selectedManualSong?.title ?? manualSearch.trim());
 	const manualArtist = $derived(selectedManualSong?.artist ?? '');
@@ -1083,7 +1079,7 @@
 										value={manualSearch}
 										oninput={updateManualSearch}
 										autocomplete="off"
-										placeholder="Type a title or search by artist"
+										placeholder="Type a title, artist, or both"
 										class="min-w-0 flex-1 rounded border-gray-700 bg-gray-800 text-sm placeholder-gray-500 focus:border-purple-500 focus:ring-purple-500"
 									/>
 									{#if selectedManualSong}
