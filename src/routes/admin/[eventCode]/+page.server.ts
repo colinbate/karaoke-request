@@ -1,8 +1,10 @@
+import { FIRST_SLOT } from '$lib/schedule';
 import { singerKey, moveRequest, planCountChange, planSingerEdit } from '$lib/rotation';
 import { youtubeVideo } from '$lib/youtube';
 import { isDisplayColors } from '$lib/display';
 import type { PageServerLoad, Actions } from './$types';
 import {
+	rotationActions,
 	eventSingers,
 	manualPerformances,
 	eventFeaturedLists,
@@ -14,7 +16,7 @@ import {
 import { eq, and, ne, sql } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 import { CODE_REGEX } from '$lib/types';
-import { getQueueData } from '$lib/server/queue';
+import { getQueueData, getSchedule } from '$lib/server/queue';
 
 export const load: PageServerLoad = ({ locals, params, url }) =>
 	getQueueData(locals.db, params.eventCode, url);
@@ -69,28 +71,68 @@ export const actions: Actions = {
 	manualRequest: async ({ request, locals, params }) => {
 		const eventCode = params.eventCode;
 		const formData = await request.formData();
-		const name = (formData.get('name') as string | null)?.trim();
-		const title = (formData.get('title') as string | null)?.trim();
-		const artist = (formData.get('artist') as string | null)?.trim();
+		const field = (key: string) => {
+			const value = formData.get(key);
+			return typeof value === 'string' ? value.trim() : '';
+		};
+		const name = field('name');
+		const title = field('title');
+		const artist = field('artist');
+		const sessionId = `admin:${eventCode}`;
+		if (!CODE_REGEX.test(eventCode) || (!name && !title) || (!title && artist))
+			return fail(400, { error: 'Enter a singer, a song title, or both.' });
 
-		if (!CODE_REGEX.test(eventCode) || !name || !title || !artist) {
-			return fail(400, { error: 'Missing required fields' });
+		if (formData.has('id')) {
+			const id = Number(field('id'));
+			const assign = field('missing') === 'singer';
+			const completedTurn = !assign && field('originalStatus') === 'done';
+			const complete = field('placement') === 'complete';
+			if (
+				!Number.isSafeInteger(id) ||
+				id <= 0 ||
+				(assign ? !name : !title) ||
+				(complete && !assign)
+			)
+				return fail(400, { error: 'Fill in the missing detail.' });
+			// Fill just the missing field. A stale dialog must not overwrite another
+			// host's assignment, a rename, or a completed turn.
+			const [saved] = await locals.db
+				.update(requests)
+				.set(
+					assign
+						? complete
+							? { name, status: 'done', updatedAt: new Date().toISOString() }
+							: { name }
+						: { title, artist }
+				)
+				.where(
+					and(
+						eq(requests.eventCode, eventCode),
+						eq(requests.sessionId, sessionId),
+						eq(requests.id, id),
+						eq(requests.status, completedTurn ? 'done' : 'pending'),
+						eq(assign ? requests.name : requests.title, '')
+					)
+				)
+				.returning({ id: requests.id });
+			if (!saved) return fail(409, { error: 'This turn has changed. Check the running order.' });
+			return { success: true, id };
 		}
 
 		const [eventinfo] = await locals.db.select().from(events).where(eq(events.code, eventCode));
-		if (!eventinfo) {
-			return fail(404, { error: 'Event not found' });
-		}
-
-		await locals.db.insert(requests).values({
-			sessionId: `admin:${eventCode}`,
-			name,
-			title,
-			artist,
-			eventCode,
-		});
-
-		return { success: true };
+		if (!eventinfo) return fail(404, { error: 'Event not found' });
+		const [added] = await locals.db
+			.insert(requests)
+			.values({
+				sessionId,
+				name,
+				title,
+				artist,
+				eventCode,
+				queuePosition: field('placement') === 'first' ? FIRST_SLOT : null,
+			})
+			.returning({ id: requests.id });
+		return { success: true, id: added.id };
 	},
 
 	singer: async ({ request, params, locals }) => {
@@ -258,32 +300,52 @@ export const actions: Actions = {
 		return { success: true };
 	},
 
-	moveRequest: async ({ request, params, locals }) => {
+	rotationSettings: async ({ request, params, locals }) => {
+		const form = await request.formData();
+		const limit = form.get('limit');
+		const cutoff = form.get('cutoff');
+		if (
+			!CODE_REGEX.test(params.eventCode) ||
+			typeof limit !== 'string' ||
+			(limit && (!Number.isSafeInteger(Number(limit)) || Number(limit) < 1)) ||
+			typeof cutoff !== 'string' ||
+			(cutoff && !Number.isFinite(Date.parse(cutoff)))
+		)
+			return fail(400, { error: 'Check the rotation limit and cutoff.' });
+		await locals.db
+			.update(events)
+			.set({
+				rotationLimit: limit ? Number(limit) : null,
+				newcomerCutoff: cutoff ? new Date(cutoff).toISOString() : null,
+			})
+			.where(eq(events.code, params.eventCode));
+		return { success: true };
+	},
+
+	rotationAction: async ({ request, params, locals }) => {
 		const { eventCode } = params;
 		const form = await request.formData();
-		const ids = String(form.get('order')).split(',').map(Number);
-		const moved = moveRequest(ids, Number(form.get('id')), Number(form.get('target')));
-		if (!CODE_REGEX.test(eventCode) || !moved || !ids.every(Number.isSafeInteger))
-			return fail(400, { error: 'Invalid queue move.' });
-		// Compare the visible order atomically. New requests appended during a drag stay at the end.
-		const result = await locals.db.$client
-			.prepare(
-				`
-				UPDATE requests AS r SET queue_position = positions.key
-				FROM json_each(?) AS positions
-				WHERE r.event_code = ? AND r.status = 'pending' AND r.id = positions.value
-				  AND ? = (
-				    SELECT json_group_array(id) FROM (
-				      SELECT id FROM requests WHERE event_code = ? AND status = 'pending'
-				      ORDER BY queue_position NULLS LAST, created_at, id LIMIT ?
-				    )
-				  )
-				`
-			)
-			.bind(JSON.stringify(moved), eventCode, JSON.stringify(ids), eventCode, ids.length)
-			.run();
-		if (!result.meta.changes)
-			return fail(409, { error: 'The queue changed. Please move the request again.' });
+		const id = Number(form.get('id'));
+		const kind = form.get('kind');
+		if (
+			!CODE_REGEX.test(eventCode) ||
+			!Number.isSafeInteger(id) ||
+			id <= 0 ||
+			(kind !== 'move' && kind !== 'defer' && kind !== 'front' && kind !== 'next')
+		)
+			return fail(400, { error: 'Invalid rotation change.' });
+		const { pending, deferred } = await getSchedule(locals.db, eventCode);
+		const heads = pending.filter((song) => song.head).map((song) => song.id);
+		const targetId = kind === 'move' ? Number(form.get('target')) : null;
+		const valid =
+			kind === 'move'
+				? heads.join(',') === form.get('order') && moveRequest(heads, id, targetId!)
+				: kind === 'defer'
+					? pending.some((song) => song.head && song.id === id && song.name)
+					: deferred.some((song) => song.id === id && song.head);
+		if (!valid)
+			return fail(409, { error: 'The rotation changed. Check the latest order and try again.' });
+		await locals.db.insert(rotationActions).values({ eventCode, requestId: id, kind, targetId });
 		return { success: true };
 	},
 
@@ -299,6 +361,11 @@ export const actions: Actions = {
 			(status !== 'done' && status !== 'pending' && status !== 'removed')
 		)
 			return fail(400, { error: 'Invalid request status.' });
+		if (status === 'done') {
+			const { pending } = await getSchedule(locals.db, params.eventCode);
+			if (!pending.some((song) => song.id === id && song.head && song.name))
+				return fail(409, { error: 'Choose the first active song in this singer’s queue.' });
+		}
 		const updatedAt = new Date().toISOString();
 		const [changed] = await locals.db
 			.update(requests)

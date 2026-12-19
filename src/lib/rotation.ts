@@ -63,7 +63,7 @@ export function singerRotation(
 	for (const request of pending) {
 		const singer = get(request.name);
 		singer.pendingCount++;
-		singer.nextRequest ??= { id: request.id, title: request.title };
+		singer.nextRequest ??= { id: request.id, title: request.title || 'Song not listed' };
 	}
 	for (const request of done)
 		if (request.counted !== false) credit(request.name, request.updatedAt, null);

@@ -1,6 +1,8 @@
-import { singerRotation } from '$lib/rotation';
+import { schedule, admissionClosed } from '$lib/schedule';
+import { singerRotation, singerKey } from '$lib/rotation';
 import type { ORM } from '$lib/server/db';
 import {
+	rotationActions,
 	eventSingers,
 	manualPerformances,
 	eventFeaturedLists,
@@ -15,37 +17,47 @@ import { error } from '@sveltejs/kit';
 import { CODE_REGEX } from '$lib/types';
 import { songValue, type RandomPickerList } from '$lib/random-lists';
 
+function scheduleQueries(db: ORM, eventCode: string) {
+	return [
+		db
+			.select()
+			.from(requests)
+			.where(eq(requests.eventCode, eventCode))
+			.orderBy(desc(requests.updatedAt)),
+		db.select().from(rotationActions).where(eq(rotationActions.eventCode, eventCode)),
+		db
+			.select()
+			.from(manualPerformances)
+			.where(eq(manualPerformances.eventCode, eventCode))
+			.orderBy(manualPerformances.id),
+	] as const;
+}
+
+export async function getSchedule(db: ORM, eventCode: string) {
+	const [songs, actions, manual] = await db.batch([...scheduleQueries(db, eventCode)]);
+	return {
+		...schedule(songs, manual, actions),
+		done: songs.filter((song) => song.status === 'done'),
+	};
+}
+
 export async function getQueueData(db: ORM, eventCode: string, url: URL) {
 	if (!CODE_REGEX.test(eventCode)) {
 		error(404, 'Event not found.');
 	}
 	const [
-		pending,
-		done,
-		roster,
+		songs,
+		actions,
 		manual,
+		roster,
 		eventinfo,
 		lists,
 		linkedLists,
 		featuredLists,
 		activeSongListEntries,
 	] = await db.batch([
-		db
-			.select()
-			.from(requests)
-			.where(and(eq(requests.eventCode, eventCode), eq(requests.status, 'pending')))
-			.orderBy(sql`${requests.queuePosition} NULLS LAST`, requests.createdAt, requests.id),
-		db
-			.select()
-			.from(requests)
-			.where(and(eq(requests.eventCode, eventCode), eq(requests.status, 'done')))
-			.orderBy(desc(requests.updatedAt)),
+		...scheduleQueries(db, eventCode),
 		db.select().from(eventSingers).where(eq(eventSingers.eventCode, eventCode)),
-		db
-			.select()
-			.from(manualPerformances)
-			.where(eq(manualPerformances.eventCode, eventCode))
-			.orderBy(manualPerformances.id),
 		db.select().from(events).where(eq(events.code, eventCode)),
 		db
 			.select({
@@ -110,10 +122,47 @@ export async function getQueueData(db: ORM, eventCode: string, url: URL) {
 		});
 	}
 
+	const rotation = schedule(songs, manual, actions);
+	const done = songs.filter((song) => song.status === 'done');
+	const waiting = [...rotation.pending, ...rotation.deferred].filter((song) => song.name);
+	const unassigned = rotation.pending.filter((song) => !song.name).length;
+	const slots = new Map(
+		rotation.pending.filter((song) => song.head).map((song, i) => [singerKey(song.name), i])
+	);
+	const personal = new Map<string, { id: number; title: string; wait: string }[]>();
+	for (const song of waiting) {
+		const key = singerKey(song.name);
+		const queue = personal.get(key) ?? [];
+		queue.push({
+			id: song.id,
+			title: song.title || 'Song not listed',
+			wait: 'wait' in song ? song.wait : 'Deferred',
+		});
+		personal.set(key, queue);
+	}
+	const singers = singerRotation(roster, waiting, done, manual)
+		.map((singer) => {
+			const key = singerKey(singer.name);
+			const slot = slots.get(key);
+			return {
+				...singer,
+				slot,
+				wait: slot === undefined ? null : rotation.pending[slot].wait,
+				held: slot === undefined && personal.has(key),
+				queue: personal.get(key) ?? [],
+			};
+		})
+		.sort((a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity) || Number(b.held) - Number(a.held));
+
 	return {
-		pending,
+		...rotation,
+		newcomersClosed: admissionClosed(
+			personal.size + unassigned,
+			eventinfo[0].rotationLimit,
+			eventinfo[0].newcomerCutoff
+		),
 		done,
-		singers: singerRotation(roster, pending, done, manual),
+		singers,
 		eventinfo: eventinfo[0],
 		requestUrl: new URL(`/event/${eventCode}`, url).toString(),
 		randomLists: lists.map((list) => ({

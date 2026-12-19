@@ -28,12 +28,13 @@
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let order = $state.raw<number[]>([]);
 	let suppressClick = false;
+	const heads = $derived(pending.filter((song) => song.head));
 	const current = $derived(pending.find((r) => r.id === selected));
 
 	function begin(event: PointerEvent & { currentTarget: HTMLButtonElement }, id: number) {
 		if (event.button !== 0 || !event.isPrimary || moving) return;
 		suppressClick = false;
-		order = pending.map((r) => r.id);
+		order = heads.map((r) => r.id);
 		drag = { id, pointer: event.pointerId, start: event.clientY, y: event.clientY, active: false };
 		event.currentTarget.setPointerCapture(event.pointerId);
 	}
@@ -51,7 +52,7 @@
 
 	function updateTarget() {
 		if (!drag) return;
-		if (!pending.some((row) => row.id === drag?.id)) {
+		if (!heads.some((row) => row.id === drag?.id)) {
 			cancelDrag();
 			return;
 		}
@@ -61,6 +62,7 @@
 		else if (drag.y > bounds.bottom - 36) scroll.scrollTop += 12;
 		let best = Infinity;
 		for (const row of list.children) {
+			if (!row.hasAttribute('data-head')) continue;
 			const box = row.getBoundingClientRect();
 			const distance = Math.abs(drag.y - (box.top + box.bottom) / 2);
 			if (distance < best) {
@@ -90,7 +92,7 @@
 			suppressClick = false;
 			return;
 		}
-		order = pending.map((r) => r.id);
+		order = heads.map((r) => r.id);
 		selected = id;
 		target = id;
 		dialog.showModal();
@@ -108,6 +110,7 @@
 			return;
 		}
 		const id = selected;
+		formData.set('kind', 'move');
 		formData.set('id', String(id));
 		formData.set('target', String(target));
 		formData.set('order', order.join(','));
@@ -132,16 +135,26 @@
 
 <dialog
 	bind:this={dialog}
-	aria-label="Move request"
+	aria-label="Move singer"
 	class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-xl border border-gray-700 bg-gray-900 p-4 text-gray-100 backdrop:bg-black/60"
 >
-	<form bind:this={form} method="POST" action="?/moveRequest" use:enhance={save} class="space-y-4">
-		<h2 class="font-semibold">Move {current?.name} · {current?.title}</h2>
+	<form
+		bind:this={form}
+		method="POST"
+		action="?/rotationAction"
+		use:enhance={save}
+		class="space-y-4"
+	>
+		<h2 class="font-semibold">
+			Move {current?.name || 'Unassigned'}{current?.title ? ' · ' + current.title : ''}
+		</h2>
 		<label class="block text-sm"
-			>Queue position
+			>Singer position
 			<select class="mt-2 block w-full rounded border-gray-700 bg-gray-800" bind:value={target}>
-				{#each pending as request, i (request.id)}
-					<option value={request.id}>{i + 1} · {request.name} — {request.title}</option>
+				{#each heads as request, i (request.id)}
+					<option value={request.id}
+						>{i + 1} · {request.name || 'Unassigned'} — {request.title || 'Song not listed'}</option
+					>
 				{/each}
 			</select>
 		</label>
@@ -159,15 +172,24 @@
 	</form>
 </dialog>
 {#if error}<p role="alert" class="mb-2 text-sm text-red-300">{error}</p>{/if}
-<div bind:this={list} aria-busy={moving} class="space-y-3">
+<div bind:this={list} aria-busy={moving} class="space-y-2">
 	{#each pending as req, i (req.id)}
 		{@const destination = drag?.active && target === req.id && drag.id !== req.id}
+		{#if pending[i - 1]?.round !== req.round}
+			<h3
+				class="sticky top-0 z-10 flex items-center gap-3 bg-gray-950 py-2 text-sm font-semibold text-purple-300"
+			>
+				Round {req.round}
+				<span class="h-px flex-1 bg-purple-900"></span>
+			</h3>
+		{/if}
 		<article
 			tabindex="-1"
 			id={`request-${req.id}`}
 			data-id={req.id}
+			data-head={req.head ? '' : undefined}
 			class={[
-				'relative flex gap-2 rounded-lg border bg-gray-900 py-3 pr-3 pl-1 focus:ring-2 focus:ring-cyan-400 focus:outline-none',
+				'relative flex gap-2 rounded-lg border bg-gray-900 py-2 pr-3 pl-1 focus:ring-2 focus:ring-cyan-400 focus:outline-none',
 				(drag?.active && drag.id === req.id) || (moving && selected === req.id)
 					? 'border-purple-400 bg-purple-950'
 					: 'border-gray-800',
@@ -183,9 +205,9 @@
 			{/if}
 			<button
 				type="button"
-				disabled={moving || pending.length === 1}
-				aria-label={`Move ${req.name}’s request from position ${i + 1}`}
-				title="Drag or click to move"
+				disabled={moving || heads.length === 1 || !req.head}
+				aria-label={`Move ${req.name || req.title} from position ${i + 1}`}
+				title={req.head ? 'Drag or click to move singer' : 'Follows this singer’s earlier songs'}
 				class="flex w-8 shrink-0 touch-none flex-col items-center justify-center rounded text-xs text-gray-400 select-none hover:bg-gray-800 active:cursor-grabbing enabled:cursor-grab disabled:opacity-50"
 				onpointerdown={(e) => begin(e, req.id)}
 				onpointermove={move}
@@ -196,7 +218,7 @@
 				}}
 				onclick={(e) => choose(e, req.id)}
 			>
-				<GripVertical class="size-5" />{i + 1}
+				{#if req.head}<GripVertical class="size-5" />{/if}{i + 1}
 			</button>
 			{@render children(req)}
 		</article>

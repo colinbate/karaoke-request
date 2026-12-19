@@ -28,7 +28,10 @@
 	let requestsOpen = $derived(data.requestsOpen);
 	let saved = $state.raw<SavedSong[]>([]);
 	let temporary = $state(false);
+	let requestError = $state('');
 	let rejected = $state(false);
+	let waits = $state<Record<number, string>>();
+	let refreshWaits: (() => Promise<void>) | undefined;
 	let availabilityStale = $state(false);
 	const savedKeys = $derived(new Set(saved.map((song) => songValue(song.title, song.artist))));
 	const viewingSaved = $derived(
@@ -71,7 +74,15 @@
 			return;
 		}
 		saveName();
+		requestError = '';
 		return async ({ result, update }) => {
+			if (result.type === 'failure' && result.status !== 409) {
+				requestError =
+					typeof result.data?.error === 'string'
+						? result.data.error
+						: 'Could not send your request.';
+				return;
+			}
 			if (result.type === 'failure' && result.status === 409) {
 				rejected = true;
 				setAvailability(false);
@@ -85,16 +96,22 @@
 	$effect(() => {
 		if (data.readonly || !data.isActive) return;
 		const url = resolve(`/event/${eventCode}/availability`);
-		const poller = createQueuePoller<{ active: boolean; requestsOpen: boolean }>({
-			url: () => url,
+		const poller = createQueuePoller<{
+			active: boolean;
+			requestsOpen: boolean;
+			waits?: Record<number, string>;
+		}>({
+			url: () => (requestsDialog?.open ? url + '?waits' : url),
 			intervalMs: 15000,
 			isActive: () => !document.hidden,
 			onData: (availability) => {
+				if (availability.waits) waits = availability.waits;
 				setAvailability(availability.active && availability.requestsOpen);
 				if (!availability.active) void invalidateAll();
 			},
 			onStale: (stale) => (availabilityStale = stale),
 		});
+		refreshWaits = poller.refresh;
 		function refresh() {
 			if (!document.hidden) void poller.refresh();
 		}
@@ -329,7 +346,9 @@
 	}
 
 	function openRequestsDialog() {
+		waits = undefined;
 		requestsDialog.showModal();
+		void refreshWaits?.();
 	}
 
 	function closeRequestsDialog() {
@@ -398,7 +417,8 @@
 							bind:this={nameInput}
 							bind:value={userName}
 							onblur={saveName}
-							placeholder="Your name"
+							placeholder="Name / group"
+							aria-label="Your name or shared group name"
 							class="w-32 rounded bg-gray-800 px-2 py-1 text-base placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:outline-none"
 						/>
 						{#if showNamePrompt}
@@ -451,6 +471,9 @@
 		</header>
 
 		<div bind:clientHeight={noticeHeight} role="status" class="shrink-0">
+			{#if requestError && requestsOpen}<p class="bg-amber-950/60 px-4 py-2 text-sm text-amber-200">
+					{requestError}
+				</p>{/if}
 			{#if !data.readonly && !requestsOpen}
 				<p class="bg-amber-950/60 px-4 py-2 text-sm text-amber-200">
 					<strong>Requests paused.</strong>
@@ -763,6 +786,9 @@
 							<div class="text-sm text-gray-400">{request.artist}</div>
 							<div class="mt-1 text-xs text-gray-500">
 								Requested at {formatTime(request.createdAt)}
+								{#if waits}<span class="text-purple-300">
+										· {waits[request.id] ?? 'Removed'}</span
+									>{/if}
 							</div>
 						</div>
 					{/each}

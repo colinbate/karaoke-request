@@ -2,9 +2,11 @@
 	import ConfirmAction from './confirm-action.svelte';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import type { PageData, PageProps } from './$types';
+	import { guestArrivals } from '$lib/request-alerts';
+	import { singerKey } from '$lib/rotation';
 	import { createQueuePoller } from '$lib/queue-poller';
 	import EventStatus from '$lib/comp/event-status.svelte';
 	import { S, type Song } from '$lib/types';
@@ -23,6 +25,7 @@
 		type DisplayState,
 		type DisplayUpNext,
 	} from '$lib/display';
+	import RotationLimits from './rotation-limits.svelte';
 	import SingerRotation from './singer-rotation.svelte';
 	import PendingQueue from './pending-queue.svelte';
 	import IntermissionSettings from './intermission-settings.svelte';
@@ -84,14 +87,18 @@
 	let actionError = $state('');
 	let queuePoller: ReturnType<typeof createQueuePoller<PageData>> | undefined;
 
-	const enhanceQueue: SubmitFunction = async ({ action, formData, cancel }) => {
+	const enhanceQueue: SubmitFunction = async ({ formData, cancel }) => {
 		if (formData.get('status') === 'removed') {
-			const req = data.pending.find((row) => row.id === Number(formData.get('id')));
+			const req = [...data.pending, ...data.deferred].find(
+				(row) => row.id === Number(formData.get('id'))
+			);
 			if (
 				!req ||
 				!(await confirmation.ask(
-					`Remove “${req.title}” for ${req.name}?`,
-					'This removes the song from the queue without counting a performance.'
+					req.title
+						? `Remove “${req.title}”${req.name ? ' for ' + req.name : ''}?`
+						: `Remove this turn for ${req.name}?`,
+					'This removes the turn from the queue without counting a performance.'
 				))
 			) {
 				cancel();
@@ -114,7 +121,6 @@
 			}
 			await update({ invalidateAll: false, reset: false });
 			if (result.type === 'success') {
-				if (action.searchParams.has('/manualRequest')) resetManualRequest();
 				await queuePoller?.refresh();
 			}
 		};
@@ -132,7 +138,22 @@
 	let manualName = $state('');
 	let manualSearch = $state('');
 	let selectedManualSong = $state<ManualSong | null>(null);
-	let manualFormOpen = $state(false);
+	let rotation: SingerRotation;
+	let turnDialog: HTMLDialogElement;
+	let editing = $state<PageData['done'][number] | null>(null);
+	let savingTurn = $state(false);
+	let turnError = $state('');
+	let displayOpen = $state(true);
+	let unread = $state<number[]>([]);
+	const arrivals = $derived(
+		[...data.pending, ...data.deferred].filter((row) => unread.includes(row.id))
+	);
+	const soon = $derived(data.pending.slice(0, 3).filter((row) => unread.includes(row.id)));
+	const bySinger = $derived(new Map(data.singers.map((row) => [singerKey(row.name), row])));
+	function reviewArrival(id: number) {
+		jumpToRequest(id);
+		unread = unread.filter((value) => value !== id);
+	}
 	let completedOpen = $state(false);
 	let selectedManualListId = $state<number | null>(null);
 	let displayListMenuOpen = $state(false);
@@ -171,9 +192,15 @@
 			)
 			.slice(0, 6);
 	});
-	const manualTitle = $derived(selectedManualSong?.title ?? '');
+	const manualTitle = $derived(selectedManualSong?.title ?? manualSearch.trim());
 	const manualArtist = $derived(selectedManualSong?.artist ?? '');
-	const canAddManualRequest = $derived(!!manualName.trim() && !!selectedManualSong);
+	const canAddManualRequest = $derived(
+		editing
+			? editing.name
+				? !!manualTitle
+				: !!manualName.trim()
+			: !!manualTitle || !!manualName.trim()
+	);
 
 	onMount(() => {
 		const stored = localStorage.getItem(displayStateKey(data.eventinfo.code));
@@ -205,12 +232,18 @@
 			url: () => resolve(`/admin/${data.eventinfo.code}/queue`),
 			onData: (next) => {
 				if (next.eventinfo.code !== data.eventinfo.code) return;
+				unread = guestArrivals(data, next, unread, next.eventinfo.code);
 				data = next;
 				const current = displayState.upNext;
 				if (current?.requestId) {
 					const song = [...next.pending, ...next.done].find((row) => row.id === current.requestId);
 					if (!song) clearUpNext();
-					else if (song.name !== current.singer) setUpNext(song);
+					else if (
+						(song.name || 'Singer to be confirmed') !== current.singer ||
+						song.title !== current.title ||
+						song.artist !== current.artist
+					)
+						setUpNext(song);
 				}
 			},
 			onStale: (stale) => (queueStale = stale),
@@ -319,19 +352,42 @@
 		return randomListBadgeLabel(request.randomListKind, request.randomListTitle);
 	}
 
-	function resetManualRequest() {
+	async function openTurn(row: PageData['done'][number] | null = null) {
+		editing = row;
 		manualName = '';
 		clearManualSong();
 		selectedManualListId = null;
-		manualFormOpen = false;
+		turnError = '';
+		await tick();
+		turnDialog.showModal();
+		turnDialog.querySelector<HTMLInputElement>('input:not([type=hidden])')?.focus();
 	}
 
-	function toggleManualForm() {
-		manualFormOpen = !manualFormOpen;
-		if (manualFormOpen) {
-			selectedManualListId = null;
+	const saveTurn: SubmitFunction = ({ cancel }) => {
+		if (!canAddManualRequest || savingTurn) {
+			cancel();
+			return;
 		}
-	}
+		savingTurn = true;
+		turnError = '';
+		return async ({ result }) => {
+			if (result.type === 'success') {
+				turnDialog.close();
+				await refreshQueue();
+				await tick();
+				if (editing && typeof result.data?.id === 'number') jumpToRequest(result.data.id);
+				else if (data.pending.length && data.pending[0].id === result.data?.id)
+					jumpToRequest(data.pending[0].id);
+			} else {
+				turnError =
+					result.type === 'failure' && typeof result.data?.error === 'string'
+						? result.data.error
+						: 'Could not confirm this turn. Check the running order.';
+				await refreshQueue();
+			}
+			savingTurn = false;
+		};
+	};
 
 	function persistDisplayState(nextState: DisplayState) {
 		localStorage.setItem(displayStateKey(data.eventinfo.code), JSON.stringify(nextState));
@@ -355,10 +411,10 @@
 		});
 	}
 
-	function setUpNext(request: (typeof data.pending)[number]) {
+	function setUpNext(request: (typeof data.done)[number]) {
 		const upNext: DisplayUpNext = {
 			requestId: request.id,
-			singer: request.name,
+			singer: request.name || 'Singer to be confirmed',
 			title: request.title,
 			artist: request.artist,
 			randomLabel: randomRequestLabel(request) ?? undefined,
@@ -448,7 +504,21 @@
 	let confirmation: ConfirmAction;
 </script>
 
-<ConfirmAction bind:this={confirmation} action="Remove song" destructive />
+<ConfirmAction bind:this={confirmation} action="Remove turn" destructive />
+
+{#snippet removeSong(req: PageData['done'][number])}
+	<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
+		<input type="hidden" name="status" value="removed" />
+		<button
+			name="id"
+			value={req.id}
+			aria-label={`Remove ${req.title || 'turn'}${req.name ? ' for ' + req.name : ''} without counting it`}
+			title="Remove without counting"
+			class="grid size-8 place-items-center rounded text-gray-400 hover:bg-red-950 hover:text-red-300"
+			><Trash2 class="size-4" /></button
+		>
+	</form>
+{/snippet}
 
 <svelte:window ononline={resumeQueue} />
 <svelte:document onvisibilitychange={resumeQueue} />
@@ -457,7 +527,7 @@
 	<title>{data.eventinfo.name} - KJ Queue</title>
 </svelte:head>
 
-<div class="mx-auto flex h-dvh max-w-xl flex-col overflow-hidden">
+<div class="mx-auto flex h-dvh max-w-2xl flex-col overflow-hidden lg:max-w-6xl">
 	<header class="shrink-0 border-b border-gray-800 px-4 py-3">
 		<div class="flex items-center justify-between gap-3">
 			<div class="min-w-0">
@@ -467,11 +537,24 @@
 					<EventStatus event={data.eventinfo} />
 				</div>
 				<div class="mt-1 text-xs text-gray-500">
-					{data.pending.length} pending · {data.done.length} done · {activeListCount} lists active
+					Round {data.round} · {data.active} active · {data.pending.length} pending · {data.done
+						.length} done
 				</div>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				<SingerRotation singers={data.singers} refresh={refreshQueue} jump={jumpToRequest} />
+				<SingerRotation
+					bind:this={rotation}
+					singers={data.singers}
+					deferred={data.deferred}
+					refresh={refreshQueue}
+					jump={jumpToRequest}
+				>
+					<RotationLimits
+						event={data.eventinfo}
+						closed={data.newcomersClosed}
+						refresh={refreshQueue}
+					/>
+				</SingerRotation>
 				<button
 					type="button"
 					onclick={openListsDialog}
@@ -489,9 +572,15 @@
 		>
 			<span
 				role="status"
-				class={data.eventinfo.requestsOpen ? 'text-emerald-300' : 'text-amber-300'}
+				class={data.eventinfo.requestsOpen && !data.newcomersClosed
+					? 'text-emerald-300'
+					: 'text-amber-300'}
 			>
-				Guest requests {data.eventinfo.requestsOpen ? 'open' : 'paused'}
+				{!data.eventinfo.requestsOpen
+					? 'Guest requests paused'
+					: data.newcomersClosed
+						? 'Existing singers only'
+						: 'Guest requests open'}
 			</span>
 			<button
 				name="open"
@@ -674,490 +763,661 @@
 		</form>
 	</dialog>
 
-	<section class="shrink-0 space-y-3 border-b border-gray-800 bg-gray-950/95 px-4 py-3">
-		<div class="flex items-start justify-between gap-3">
-			<div class="min-w-0">
-				<div class="text-xs tracking-wide text-purple-300 uppercase">Display</div>
-			</div>
+	<div class="flex min-h-0 flex-1 flex-col lg:flex-row-reverse">
+		<section
+			class={[
+				'shrink-0 space-y-2 overflow-y-auto border-b border-gray-800 bg-gray-950/95 px-4 py-2 lg:block lg:w-96 lg:border-b-0 lg:border-l',
+				displayOpen ? 'max-lg:max-h-[40dvh]' : 'hidden',
+			]}
+		>
+			<div class="flex items-center justify-between gap-3">
+				<div class="min-w-0">
+					<div class="text-xs tracking-wide text-purple-300 uppercase">Display</div>
+				</div>
 
-			<div class="flex flex-wrap justify-end gap-2">
-				<button
-					type="button"
-					onclick={openColors}
-					aria-label="Display highlight colors"
-					title="Display highlight colors"
-					class="grid place-items-center rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
-					><Palette class="size-5" /></button
-				>
-				<button
-					type="button"
-					onclick={toggleQr}
-					class="rounded bg-cyan-700 px-3 py-2 text-sm font-medium hover:bg-cyan-600"
-				>
-					{displayState.showQr ? 'Hide QR' : 'Show QR'}
-				</button>
-				<button
-					type="button"
-					onclick={toggleLogo}
-					aria-label={displayState.showLogo ? 'Hide logo' : 'Show logo'}
-					class={[
-						'grid place-items-center rounded px-3 py-2 text-sm font-medium',
-						displayState.showLogo
-							? 'bg-fuchsia-700 hover:bg-fuchsia-600'
-							: 'bg-gray-800 hover:bg-gray-700',
-					]}
-				>
-					<ImageIcon class="size-5" />
-				</button>
-				<button
-					type="button"
-					onclick={toggleRequestUrl}
-					class="rounded bg-gray-800 px-3 py-2 text-sm font-medium hover:bg-gray-700"
-				>
-					{displayState.showRequestUrl ? 'Hide URL' : 'Show URL'}
-				</button>
-				<button
-					type="button"
-					onclick={syncDisplay}
-					aria-label="Sync"
-					class="rounded bg-purple-700 px-3 py-2 text-sm font-medium hover:bg-purple-600"
-				>
-					<RefreshCw class="size-5" />
-				</button>
-				<a
-					href={resolve(`/display/${data.eventinfo.code}`)}
-					target="_blank"
-					rel="noreferrer"
-					aria-label="Open"
-					class="grid place-items-center rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
-				>
-					<SquareArrowOutUpRight class="size-5" />
-				</a>
-			</div>
-		</div>
-
-		<div class="flex flex-wrap items-center justify-end gap-2">
-			<span class="mr-auto text-xs text-gray-400">Full screen</span>
-			{#each slides as slide (slide.mode)}
-				{@const active = displayState.mode === slide.mode}
-				<button
-					type="button"
-					aria-pressed={active}
-					title={active ? 'Return to previous layout' : slide.label}
-					class={[
-						'flex items-center gap-1 rounded px-3 py-2 text-sm font-medium',
-						active ? 'bg-purple-700 hover:bg-purple-600' : 'bg-gray-800 hover:bg-gray-700',
-					]}
-					onclick={() => publishDisplayPatch(toggleSlide(displayState.mode, slide.mode))}
-				>
-					{#if active}<X class="size-4" />{/if}
-					{slide.label}
-				</button>
-			{/each}
-			<IntermissionSettings
-				eventCode={data.eventinfo.code}
-				colors={data.eventinfo.displayColors}
-				onChange={() => publishDisplayPatch({ intermissionRevision: Date.now() })}
-			/>
-			<div class="relative z-40">
-				<button
-					type="button"
-					onclick={toggleSongListControl}
-					aria-label={displayState.mode === 'idle' && displayState.songList
-						? `Hide song list: ${displayState.songList.title}`
-						: 'Choose a song list to display'}
-					aria-expanded={displayListMenuOpen}
-					title={displayState.mode === 'idle' && displayState.songList
-						? `Hide ${displayState.songList.title}`
-						: 'Show a song list'}
-					class={[
-						'grid place-items-center rounded px-3 py-2 text-sm font-medium',
-						displayState.mode === 'idle' && displayState.songList
-							? 'bg-amber-600 text-white hover:bg-amber-500'
-							: displayListMenuOpen
-								? 'bg-gray-700 text-white'
-								: 'bg-gray-800 hover:bg-gray-700',
-					]}
-				>
-					<ListMusic class="size-5" />
-				</button>
-
-				{#if displayListMenuOpen}
+				<div class="flex flex-wrap justify-end gap-2">
 					<button
 						type="button"
-						aria-label="Close song list menu"
-						class="fixed inset-0 z-[-1] cursor-default"
-						onclick={() => (displayListMenuOpen = false)}
-					></button>
-					<div
-						class="absolute top-full right-0 mt-2 w-64 overflow-hidden rounded-lg border border-gray-700 bg-gray-950 shadow-xl shadow-black/50"
+						onclick={openColors}
+						aria-label="Display highlight colors"
+						title="Display highlight colors"
+						class="grid place-items-center rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
+						><Palette class="size-5" /></button
 					>
-						<div class="border-b border-gray-800 px-3 py-2">
-							<div class="text-xs font-medium text-gray-200">Show song inspiration</div>
-							<div class="text-[0.7rem] text-gray-500">Choose an event list</div>
-						</div>
-						<div class="max-h-56 overflow-y-auto p-1">
-							{#each data.adminSongLists as list (list.id)}
-								<button
-									type="button"
-									onclick={() => showSongList(list.id)}
-									class="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-gray-800"
-								>
-									<span class="truncate">{list.title}</span>
-									<span class="shrink-0 text-xs text-gray-500">
-										{Math.min(list.items.length, 20)}
-									</span>
-								</button>
-							{:else}
-								<div class="px-3 py-4 text-center text-xs text-gray-500">
-									Assign a song list to this event first.
-								</div>
-							{/each}
-						</div>
-					</div>
-				{/if}
+					<button
+						type="button"
+						onclick={toggleQr}
+						class="rounded bg-cyan-700 px-3 py-2 text-sm font-medium hover:bg-cyan-600"
+					>
+						{displayState.showQr ? 'Hide QR' : 'Show QR'}
+					</button>
+					<button
+						type="button"
+						onclick={toggleLogo}
+						aria-label={displayState.showLogo ? 'Hide logo' : 'Show logo'}
+						class={[
+							'grid place-items-center rounded px-3 py-2 text-sm font-medium',
+							displayState.showLogo
+								? 'bg-fuchsia-700 hover:bg-fuchsia-600'
+								: 'bg-gray-800 hover:bg-gray-700',
+						]}
+					>
+						<ImageIcon class="size-5" />
+					</button>
+					<button
+						type="button"
+						onclick={toggleRequestUrl}
+						class="rounded bg-gray-800 px-3 py-2 text-sm font-medium hover:bg-gray-700"
+					>
+						{displayState.showRequestUrl ? 'Hide URL' : 'Show URL'}
+					</button>
+					<button
+						type="button"
+						onclick={syncDisplay}
+						aria-label="Sync"
+						class="rounded bg-purple-700 px-3 py-2 text-sm font-medium hover:bg-purple-600"
+					>
+						<RefreshCw class="size-5" />
+					</button>
+					<a
+						href={resolve(`/display/${data.eventinfo.code}`)}
+						target="_blank"
+						rel="noreferrer"
+						aria-label="Open"
+						class="grid place-items-center rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
+					>
+						<SquareArrowOutUpRight class="size-5" />
+					</a>
+				</div>
 			</div>
-		</div>
 
-		<div class="rounded border border-gray-800 bg-gray-900/70 p-3">
-			<div class="mb-2 flex items-center justify-between gap-2">
-				<div class="text-xs tracking-wide text-gray-400 uppercase">Up next</div>
+			<div class="flex flex-wrap items-center justify-end gap-2">
+				<span class="mr-auto text-xs text-gray-400">Full screen</span>
+				{#each slides as slide (slide.mode)}
+					{@const active = displayState.mode === slide.mode}
+					<button
+						type="button"
+						aria-pressed={active}
+						title={active ? 'Return to previous layout' : slide.label}
+						class={[
+							'flex items-center gap-1 rounded px-3 py-2 text-sm font-medium',
+							active ? 'bg-purple-700 hover:bg-purple-600' : 'bg-gray-800 hover:bg-gray-700',
+						]}
+						onclick={() => publishDisplayPatch(toggleSlide(displayState.mode, slide.mode))}
+					>
+						{#if active}<X class="size-4" />{/if}
+						{slide.label}
+					</button>
+				{/each}
+				<IntermissionSettings
+					eventCode={data.eventinfo.code}
+					colors={data.eventinfo.displayColors}
+					onChange={() => publishDisplayPatch({ intermissionRevision: Date.now() })}
+				/>
+				<div class="relative z-40">
+					<button
+						type="button"
+						onclick={toggleSongListControl}
+						aria-label={displayState.mode === 'idle' && displayState.songList
+							? `Hide song list: ${displayState.songList.title}`
+							: 'Choose a song list to display'}
+						aria-expanded={displayListMenuOpen}
+						title={displayState.mode === 'idle' && displayState.songList
+							? `Hide ${displayState.songList.title}`
+							: 'Show a song list'}
+						class={[
+							'grid place-items-center rounded px-3 py-2 text-sm font-medium',
+							displayState.mode === 'idle' && displayState.songList
+								? 'bg-amber-600 text-white hover:bg-amber-500'
+								: displayListMenuOpen
+									? 'bg-gray-700 text-white'
+									: 'bg-gray-800 hover:bg-gray-700',
+						]}
+					>
+						<ListMusic class="size-5" />
+					</button>
+
+					{#if displayListMenuOpen}
+						<button
+							type="button"
+							aria-label="Close song list menu"
+							class="fixed inset-0 z-[-1] cursor-default"
+							onclick={() => (displayListMenuOpen = false)}
+						></button>
+						<div
+							class="absolute top-full right-0 mt-2 w-64 overflow-hidden rounded-lg border border-gray-700 bg-gray-950 shadow-xl shadow-black/50"
+						>
+							<div class="border-b border-gray-800 px-3 py-2">
+								<div class="text-xs font-medium text-gray-200">Show song inspiration</div>
+								<div class="text-[0.7rem] text-gray-500">Choose an event list</div>
+							</div>
+							<div class="max-h-56 overflow-y-auto p-1">
+								{#each data.adminSongLists as list (list.id)}
+									<button
+										type="button"
+										onclick={() => showSongList(list.id)}
+										class="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-gray-800"
+									>
+										<span class="truncate">{list.title}</span>
+										<span class="shrink-0 text-xs text-gray-500">
+											{Math.min(list.items.length, 20)}
+										</span>
+									</button>
+								{:else}
+									<div class="px-3 py-4 text-center text-xs text-gray-500">
+										Assign a song list to this event first.
+									</div>
+								{/each}
+							</div>
+						</div>
+					{/if}
+				</div>
+			</div>
+
+			<div
+				class="flex items-center gap-3 rounded border border-gray-800 bg-gray-900/70 px-3 py-1.5"
+			>
+				<span class="shrink-0 text-xs tracking-wide text-gray-400 uppercase">Up next</span>
 				{#if displayState.upNext}
+					{@const next = displayState.upNext}
+					<div class="min-w-0 flex-1 text-sm">
+						<div class="truncate font-medium">{next.singer}</div>
+						{#if next.title}
+							<div class="truncate text-gray-400">
+								{next.title}{next.artist ? ' · ' + next.artist : ''}
+							</div>
+						{/if}
+					</div>
 					<button
 						type="button"
 						onclick={clearUpNext}
 						class="rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700"
+						>Clear</button
 					>
-						Clear
-					</button>
+				{:else}
+					<span class="text-sm text-gray-500">Nothing set</span>
 				{/if}
 			</div>
-			{#if displayState.upNext}
-				<div class="truncate font-medium">{displayState.upNext.singer}</div>
-				{#if displayState.upNext.title}
-					<div class="truncate text-sm text-gray-400">
-						{displayState.upNext.title}
-						{#if displayState.upNext.artist}
-							<span class="text-gray-600"> · {displayState.upNext.artist}</span>
-						{/if}
+		</section>
+
+		<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+			<div class="flex items-center justify-between gap-2 border-b border-gray-800 px-4 py-3">
+				<h2 class="text-lg font-semibold">Running order</h2>
+				<div class="flex items-center gap-2">
+					<button
+						type="button"
+						class="rounded bg-gray-800 px-2 py-2 text-sm lg:hidden"
+						aria-expanded={displayOpen}
+						onclick={() => (displayOpen = !displayOpen)}>Display</button
+					>
+					<button
+						type="button"
+						onclick={() => openTurn()}
+						disabled={savingTurn}
+						class="flex items-center gap-1 rounded bg-purple-700 px-3 py-2 text-sm font-medium hover:bg-purple-600"
+					>
+						<Plus class="size-4" />Add turn
+					</button>
+				</div>
+			</div>
+			<div aria-live="polite">
+				{#if arrivals.length}
+					{@const first = arrivals[0]}
+					<div
+						class={[
+							'flex items-center gap-2 border-b px-4 py-2 text-sm',
+							soon.length
+								? 'border-cyan-800 bg-cyan-950 text-cyan-100'
+								: 'border-gray-800 bg-gray-900 text-gray-300',
+						]}
+					>
+						<button
+							type="button"
+							class="min-w-0 flex-1 text-left hover:underline"
+							onclick={() => reviewArrival(first.id)}
+						>
+							<span class="font-semibold"
+								>{arrivals.length} new guest {arrivals.length === 1 ? 'request' : 'requests'}</span
+							>{#if soon.length}
+								· {soon.length} in the next 3{/if}
+							<span class="block truncate">{first.name} · {first.title} →</span>
+						</button>
+						<button
+							type="button"
+							onclick={() => (unread = [])}
+							class="rounded px-2 py-2 text-xs hover:bg-white/10">Mark all seen</button
+						>
 					</div>
 				{/if}
-			{:else}
-				<div class="text-sm text-gray-500">Nothing set</div>
-			{/if}
-		</div>
-	</section>
+			</div>
 
-	<div
-		class="min-h-0 flex-1 overflow-y-auto py-4 pr-1.5 pl-4 [scrollbar-color:oklch(49.6%_0.265_301.924/0.3)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
-	>
-		<div class="mb-3 flex items-center justify-between gap-3">
-			<h2 class="text-sm font-medium tracking-wide text-purple-300 uppercase">Pending Requests</h2>
-			<button
-				type="button"
-				onclick={toggleManualForm}
-				aria-label={manualFormOpen ? 'Close add request form' : 'Add request'}
-				aria-expanded={manualFormOpen}
-				class={[
-					'grid size-8 shrink-0 place-items-center rounded text-sm font-medium transition-colors',
-					manualFormOpen
-						? 'bg-gray-800 text-gray-300 hover:bg-gray-700'
-						: 'bg-purple-700 text-white hover:bg-purple-600',
-				]}
+			<dialog
+				bind:this={turnDialog}
+				aria-labelledby="turn-title"
+				class="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-gray-700 bg-gray-950 p-5 text-gray-100 backdrop:bg-black/70"
 			>
-				<Plus class="size-5 transition-transform {manualFormOpen ? 'rotate-45' : ''}" />
-			</button>
-		</div>
-
-		{#if manualFormOpen}
-			<section class="mb-6 rounded-lg border border-gray-800 bg-gray-900/70 p-3">
-				<form method="POST" action="?/manualRequest" use:enhance={enhanceQueue} class="space-y-3">
+				<div class="mb-4 flex items-center justify-between">
+					<h2 id="turn-title" class="text-lg font-semibold">
+						{editing ? (editing.name ? 'Add song' : 'Assign singer') : 'Add turn'}
+					</h2>
+					<button
+						type="button"
+						aria-label="Close"
+						onclick={() => turnDialog.close()}
+						class="rounded p-2 hover:bg-gray-800"><X class="size-5" /></button
+					>
+				</div>
+				<form method="POST" action="?/manualRequest" use:enhance={saveTurn} class="space-y-3">
+					{#if editing}
+						<input type="hidden" name="id" value={editing.id} />
+						<input type="hidden" name="originalStatus" value={editing.status} />
+						<input type="hidden" name="missing" value={editing.name ? 'song' : 'singer'} />
+						<p class="text-sm wrap-anywhere text-purple-200">
+							{editing.name || editing.title + (editing.artist ? ' · ' + editing.artist : '')}
+						</p>
+					{:else}
+						<p class="text-sm text-gray-400">
+							Enter a singer, a song title, or both. You can fill in the rest later.
+						</p>
+					{/if}
 					<input type="hidden" name="title" value={manualTitle} />
 					<input type="hidden" name="artist" value={manualArtist} />
 
-					<label class="block">
-						<span class="mb-1 block text-xs text-gray-400">Singer</span>
-						<div
-							class={currentSingers.length > 6
-								? 'grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem]'
-								: ''}
-						>
-							<input
-								name="name"
-								type="text"
-								data-1p-ignore
-								bind:value={manualName}
-								autocomplete="off"
-								placeholder="Who is singing?"
-								class="w-full rounded border-gray-700 bg-gray-800 text-sm placeholder-gray-500 focus:border-purple-500 focus:ring-purple-500"
-							/>
-							{#if currentSingers.length > 6}
-								<select
-									aria-label="Current singers"
-									onchange={selectSingerOption}
-									class="rounded border-gray-700 bg-gray-800 text-sm text-gray-200 focus:border-purple-500 focus:ring-purple-500"
-								>
-									<option value="">Current singers</option>
-									{#each currentSingers as singer (singer.toLowerCase())}
-										<option value={singer}>{singer}</option>
-									{/each}
-								</select>
-							{/if}
-						</div>
-					</label>
-					{#if showSingerChips}
-						<div class="flex flex-wrap gap-2">
-							{#each currentSingers as singer (singer.toLowerCase())}
-								<button
-									type="button"
-									onclick={() => selectSinger(singer)}
-									class={[
-										'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
-										manualName.trim().toLowerCase() === singer.toLowerCase()
-											? 'border-purple-500 bg-purple-700 text-white'
-											: 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700',
-									]}
-								>
-									{singer}
-								</button>
-							{/each}
-						</div>
-					{/if}
-
-					<div class="relative">
+					{#if !editing?.name}
 						<label class="block">
-							<span class="mb-1 block text-xs text-gray-400">Song</span>
-							<div class="flex gap-2">
+							<span class="mb-1 block text-xs text-gray-400">Singer</span>
+							<div
+								class={currentSingers.length > 6
+									? 'grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem]'
+									: ''}
+							>
 								<input
-									type="search"
-									value={manualSearch}
-									oninput={updateManualSearch}
+									name="name"
+									type="text"
+									data-1p-ignore
+									bind:value={manualName}
 									autocomplete="off"
-									placeholder="Search title or artist"
-									class="min-w-0 flex-1 rounded border-gray-700 bg-gray-800 text-sm placeholder-gray-500 focus:border-purple-500 focus:ring-purple-500"
+									placeholder="Who is singing?"
+									class="w-full rounded border-gray-700 bg-gray-800 text-sm placeholder-gray-500 focus:border-purple-500 focus:ring-purple-500"
 								/>
-								{#if selectedManualSong}
-									<button
-										type="button"
-										onclick={clearManualSong}
-										aria-label="Clear selected song"
-										class="grid size-10 shrink-0 place-items-center rounded bg-gray-800 text-gray-300 hover:bg-gray-700"
+								{#if currentSingers.length > 6}
+									<select
+										aria-label="Current singers"
+										onchange={selectSingerOption}
+										class="rounded border-gray-700 bg-gray-800 text-sm text-gray-200 focus:border-purple-500 focus:ring-purple-500"
 									>
-										<X class="size-5" />
-									</button>
+										<option value="">Current singers</option>
+										{#each currentSingers as singer (singer.toLowerCase())}
+											<option value={singer}>{singer}</option>
+										{/each}
+									</select>
 								{/if}
 							</div>
 						</label>
-
-						{#if manualSearchResults.length > 0}
-							<div
-								class="absolute z-20 mt-2 max-h-72 w-full overflow-y-auto rounded-lg border border-gray-700 bg-gray-950 shadow-xl shadow-black/40"
-							>
-								{#each manualSearchResults as song (song[S.TITLE] + song[S.ARTIST])}
+						{#if showSingerChips}
+							<div class="flex flex-wrap gap-2">
+								{#each currentSingers as singer (singer.toLowerCase())}
 									<button
 										type="button"
-										onclick={() => selectManualSong(song)}
-										class="block w-full border-b border-gray-800 px-3 py-2 text-left last:border-b-0 hover:bg-gray-900"
+										onclick={() => selectSinger(singer)}
+										class={[
+											'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+											manualName.trim().toLowerCase() === singer.toLowerCase()
+												? 'border-purple-500 bg-purple-700 text-white'
+												: 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700',
+										]}
 									>
-										<span class="block truncate text-sm font-medium">{song[S.TITLE]}</span>
-										<span class="block truncate text-xs text-gray-500">{song[S.ARTIST]}</span>
+										{singer}
 									</button>
 								{/each}
 							</div>
 						{/if}
-					</div>
-
-					{#if data.adminSongLists.length > 0}
-						<div class="rounded border border-gray-800 bg-gray-950/50 p-3">
-							<div class="mb-2 flex items-center gap-2">
-								<select
-									aria-label="Active song list"
-									value={activeManualList?.id ?? ''}
-									onchange={(event) => {
-										const select = event.currentTarget;
-										if (select instanceof HTMLSelectElement) {
-											selectedManualListId = select.value ? Number(select.value) : null;
-										}
-									}}
-									class="min-w-0 flex-1 rounded border-gray-700 bg-gray-800 text-sm text-gray-200 focus:border-purple-500 focus:ring-purple-500"
-								>
-									<option value="">Choose a list</option>
-									{#each data.adminSongLists as list (list.id)}
-										<option value={list.id}>{list.title}</option>
-									{/each}
-								</select>
-								{#if activeManualList}
-									<span class="shrink-0 text-xs text-gray-500">
-										{activeManualList.items.length} songs
-									</span>
-								{/if}
-							</div>
-							{#if activeManualList}
-								<div class="max-h-40 space-y-1 overflow-y-auto pr-1">
-									{#each activeManualList.items as item, i (i)}
+					{/if}
+					{#if !editing?.title}
+						<div class="relative">
+							<label class="block">
+								<span class="mb-1 block text-xs text-gray-400">Song title</span>
+								<div class="flex gap-2">
+									<input
+										type="search"
+										value={manualSearch}
+										oninput={updateManualSearch}
+										autocomplete="off"
+										placeholder="Type a title or search by artist"
+										class="min-w-0 flex-1 rounded border-gray-700 bg-gray-800 text-sm placeholder-gray-500 focus:border-purple-500 focus:ring-purple-500"
+									/>
+									{#if selectedManualSong}
 										<button
 											type="button"
-											onclick={() => selectManualListSong(item)}
-											class="flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-gray-800"
+											onclick={clearManualSong}
+											aria-label="Clear selected song"
+											class="grid size-10 shrink-0 place-items-center rounded bg-gray-800 text-gray-300 hover:bg-gray-700"
 										>
-											<span class="flex justify-between">
-												<span class="block truncate text-sm font-medium">{item.label}</span>
-												<span class="text-sm font-medium text-gray-500">{i}</span>
-											</span>
-											{#if item.detail}
-												<span class="block truncate text-xs text-gray-500">{item.detail}</span>
-											{/if}
+											<X class="size-5" />
+										</button>
+									{/if}
+								</div>
+							</label>
+
+							{#if !selectedManualSong}
+								<p class="mt-1 text-xs text-gray-400">
+									Save the title as typed, or pick a match to include the artist.
+								</p>
+							{/if}
+							{#if manualSearchResults.length > 0}
+								<div
+									class="mt-2 max-h-36 w-full overflow-y-auto rounded-lg border border-gray-700 bg-gray-950 shadow-xl shadow-black/40"
+								>
+									{#each manualSearchResults as song (song[S.TITLE] + song[S.ARTIST])}
+										<button
+											type="button"
+											onclick={() => selectManualSong(song)}
+											class="block w-full border-b border-gray-800 px-3 py-2 text-left last:border-b-0 hover:bg-gray-900"
+										>
+											<span class="block truncate text-sm font-medium">{song[S.TITLE]}</span>
+											<span class="block truncate text-xs text-gray-500">{song[S.ARTIST]}</span>
 										</button>
 									{/each}
 								</div>
 							{/if}
 						</div>
+
+						{#if data.adminSongLists.length > 0}
+							<div class="rounded border border-gray-800 bg-gray-950/50 p-3">
+								<div class="mb-2 flex items-center gap-2">
+									<select
+										aria-label="Active song list"
+										value={activeManualList?.id ?? ''}
+										onchange={(event) => {
+											const select = event.currentTarget;
+											if (select instanceof HTMLSelectElement) {
+												selectedManualListId = select.value ? Number(select.value) : null;
+											}
+										}}
+										class="min-w-0 flex-1 rounded border-gray-700 bg-gray-800 text-sm text-gray-200 focus:border-purple-500 focus:ring-purple-500"
+									>
+										<option value="">Choose a list</option>
+										{#each data.adminSongLists as list (list.id)}
+											<option value={list.id}>{list.title}</option>
+										{/each}
+									</select>
+									{#if activeManualList}
+										<span class="shrink-0 text-xs text-gray-500">
+											{activeManualList.items.length} songs
+										</span>
+									{/if}
+								</div>
+								{#if activeManualList}
+									<div class="max-h-40 space-y-1 overflow-y-auto pr-1">
+										{#each activeManualList.items as item, i (i)}
+											<button
+												type="button"
+												onclick={() => selectManualListSong(item)}
+												class="flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-gray-800"
+											>
+												<span class="flex justify-between">
+													<span class="block truncate text-sm font-medium">{item.label}</span>
+													<span class="text-sm font-medium text-gray-500">{i}</span>
+												</span>
+												{#if item.detail}
+													<span class="block truncate text-xs text-gray-500">{item.detail}</span>
+												{/if}
+											</button>
+										{/each}
+									</div>
+								{/if}
+							</div>
+						{/if}
+
+						{#if selectedManualSong}
+							<div class="rounded border border-purple-900/60 bg-purple-950/30 px-3 py-2 text-sm">
+								<div class="truncate font-medium">{selectedManualSong.title}</div>
+								<div class="truncate text-xs text-purple-200/70">{selectedManualSong.artist}</div>
+							</div>
+						{/if}
 					{/if}
-
-					{#if selectedManualSong}
-						<div class="rounded border border-purple-900/60 bg-purple-950/30 px-3 py-2 text-sm">
-							<div class="truncate font-medium">{selectedManualSong.title}</div>
-							<div class="truncate text-xs text-purple-200/70">{selectedManualSong.artist}</div>
-						</div>
-					{/if}
-
-					<button
-						type="submit"
-						disabled={!canAddManualRequest}
-						class="flex w-full items-center justify-center gap-2 rounded bg-purple-700 px-3 py-2 text-sm font-medium hover:bg-purple-600 disabled:cursor-not-allowed disabled:opacity-45"
-					>
-						<Plus class="size-5" />
-						Add to Pending
-					</button>
-				</form>
-			</section>
-		{/if}
-
-		{#if data.pending.length === 0}
-			<p class="rounded border border-gray-800 bg-gray-900/60 p-4 text-sm text-gray-500">
-				No pending requests
-			</p>
-		{:else}
-			<PendingQueue pending={data.pending} refresh={refreshQueue}>
-				{#snippet children(req)}
-					{@const randomLabel = randomRequestLabel(req)}
-
-					<div class="min-w-0 flex-1">
-						<div class="flex min-w-0 items-center gap-2">
-							<div class="truncate font-medium">{req.title}</div>
-							{#if randomLabel}
-								<span
-									class="shrink-0 rounded bg-cyan-900/70 px-1.5 py-0.5 text-[0.65rem] font-medium text-cyan-100"
-								>
-									{randomLabel}
-								</span>
-							{/if}
-						</div>
-						<div class="truncate text-sm text-gray-400">{req.artist}</div>
-						<div class="mt-1 truncate text-xs text-gray-500">
-							{req.name} · {formatTime(req.createdAt)}
-						</div>
-					</div>
-
-					<div class="grid shrink-0 grid-cols-2 gap-2 sm:flex">
-						<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
-							<input type="hidden" name="status" value="removed" />
-							<button
-								name="id"
-								value={req.id}
-								aria-label={`Remove ${req.title} for ${req.name} without counting it`}
-								title="Remove without counting"
-								class="grid size-8 place-items-center rounded text-gray-400 hover:bg-red-950 hover:text-red-300"
-								><Trash2 class="size-4" /></button
-							>
-						</form>
-						<CopyText text={`${req.title} ${req.artist}`} />
+					{#if turnError}<p role="alert" class="text-sm text-red-300">{turnError}</p>{/if}
+					<div class="flex flex-wrap gap-2">
 						<button
-							type="button"
-							aria-label="Up Next"
-							onclick={() => setUpNext(req)}
-							class="grid size-8 place-items-center rounded bg-purple-700 text-sm font-medium hover:bg-purple-600"
+							type="submit"
+							disabled={!canAddManualRequest || savingTurn}
+							class="flex-1 rounded bg-purple-700 px-3 py-2 text-sm font-medium hover:bg-purple-600 disabled:opacity-45"
+							>{editing ? 'Save' : 'Add to queue'}</button
 						>
-							<ListStart class="size-5" />
-						</button>
-						<form
-							method="POST"
-							action="?/updateStatus"
-							use:enhance={enhanceQueue}
-							class="w-8 min-w-0"
-						>
-							<input type="hidden" name="status" value="done" />
+						{#if !editing || !editing.name}
 							<button
 								type="submit"
-								aria-label="Done"
-								name="id"
-								value={req.id}
-								class="grid size-8 w-full place-items-center rounded bg-green-700 text-sm font-medium hover:bg-green-600"
+								name="placement"
+								value={editing ? 'complete' : 'first'}
+								disabled={!canAddManualRequest || savingTurn}
+								class="flex-1 rounded bg-emerald-800 px-3 py-2 text-sm font-medium hover:bg-emerald-700 disabled:opacity-45"
+								>{editing ? 'Assign & finish' : 'Singing now'}</button
 							>
-								<CircleCheckBig class="size-5" />
-							</button>
-						</form>
+						{/if}
 					</div>
-				{/snippet}
-			</PendingQueue>
-		{/if}
-
-		<section class="mt-6">
-			<button
-				type="button"
-				onclick={() => (completedOpen = !completedOpen)}
-				aria-expanded={completedOpen}
-				class="mb-3 flex w-full items-center justify-between gap-3 rounded px-1 py-1 text-left hover:bg-gray-900/70"
+					{#if !editing}<p class="text-xs text-gray-400">
+							Singing now puts this turn first. Mark it done when they finish.
+						</p>{/if}
+				</form>
+			</dialog>
+			<div
+				class="min-h-0 flex-1 overflow-y-auto pt-1 pr-1.5 pb-4 pl-4 [scrollbar-color:oklch(49.6%_0.265_301.924/0.3)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
 			>
-				<h2 class="text-sm font-medium tracking-wide text-gray-400 uppercase">
-					Completed ({data.done.length})
-				</h2>
-
-				<ChevronRight
-					class="size-5 text-gray-500 transition-transform {completedOpen ? 'rotate-90' : ''}"
-				/>
-			</button>
-
-			{#if completedOpen}
-				{#if data.done.length === 0}
-					<p class="text-sm text-gray-600">None yet</p>
+				{#if data.pending.length === 0}
+					<p class="rounded border border-gray-800 bg-gray-900/60 p-4 text-sm text-gray-500">
+						No upcoming turns. Use Add turn to enter a singer or song.
+					</p>
 				{:else}
-					<div class="space-y-2">
-						{#each data.done as req (req.id)}
+					<PendingQueue pending={data.pending} refresh={refreshQueue}>
+						{#snippet children(req)}
 							{@const randomLabel = randomRequestLabel(req)}
-							<article class="flex items-center gap-2 rounded bg-gray-900/60 p-2 text-sm">
-								<div class="min-w-0 flex-1">
-									<div class="flex min-w-0 items-center gap-2">
-										<div class="truncate text-gray-300">{req.title}</div>
-										{#if randomLabel}
-											<span
-												class="shrink-0 rounded bg-cyan-950 px-1.5 py-0.5 text-[0.6rem] font-medium text-cyan-100"
-											>
-												{randomLabel}
-											</span>
-										{/if}
-									</div>
-									<div class="truncate text-xs text-gray-500">{req.artist} · {req.name}</div>
+
+							{@const singer = bySinger.get(singerKey(req.name))}
+							<div class="min-w-0 flex-1">
+								<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+									{#if req.name}
+										<button
+											type="button"
+											aria-label={`Manage ${req.name} in rotation`}
+											title="Manage singer"
+											onclick={() => rotation.showSinger(req.name)}
+											class="text-left font-semibold wrap-anywhere underline decoration-gray-600 underline-offset-4 hover:text-purple-300"
+											>{req.name}</button
+										>
+									{:else}
+										<button
+											type="button"
+											onclick={() => openTurn(req)}
+											class="rounded bg-amber-950 px-2 py-1 text-sm font-medium text-amber-200 hover:bg-amber-900"
+											>Assign singer</button
+										>
+									{/if}
+									{#if unread.includes(req.id)}
+										<button
+											type="button"
+											title="Mark seen"
+											onclick={() => (unread = unread.filter((id) => id !== req.id))}
+											class="rounded bg-cyan-900 px-1.5 py-0.5 text-xs font-medium text-cyan-100"
+											>New</button
+										>
+									{/if}
+									{#if randomLabel}<span
+											class="rounded bg-purple-950 px-1.5 py-0.5 text-xs text-purple-200"
+											>{randomLabel}</span
+										>{/if}
 								</div>
-								<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
-									<input type="hidden" name="status" value="pending" />
+								{#if req.title}
+									<p class="my-1 text-sm wrap-anywhere text-gray-200">
+										{req.title}{#if req.artist}
+											<span class="ml-1 text-gray-400">· {req.artist}</span>{/if}
+									</p>
+								{:else}
+									<button
+										type="button"
+										class="my-1 rounded px-1 py-1 text-sm text-cyan-300 hover:bg-cyan-950"
+										onclick={() => openTurn(req)}>+ Add song</button
+									>
+								{/if}
+								<p class="text-xs text-gray-400">
+									<span class="text-purple-300">{req.wait}</span>
+									{#if singer}
+										· {singer.count} sung{#if singer.pendingCount > 1}
+											· {singer.pendingCount} queued{/if}{/if}
+									· {formatTime(req.createdAt)}
+								</p>
+							</div>
+
+							<div class="grid shrink-0 grid-cols-2 content-start gap-2 sm:flex">
+								{@render removeSong(req)}
+								<CopyText text={req.artist ? `${req.title} ${req.artist}` : req.title} />
+								<button
+									type="button"
+									disabled={!req.head}
+									title={req.head ? 'Up Next' : 'Play earlier songs first'}
+									aria-label="Up Next"
+									onclick={() => setUpNext(req)}
+									class="grid size-8 place-items-center rounded bg-purple-700 text-sm font-medium hover:bg-purple-600 disabled:opacity-30"
+								>
+									<ListStart class="size-5" />
+								</button>
+								<form
+									method="POST"
+									action="?/updateStatus"
+									use:enhance={enhanceQueue}
+									class="w-8 min-w-0"
+								>
+									<input type="hidden" name="status" value="done" />
 									<button
 										type="submit"
+										disabled={!req.head || !req.name}
+										title={!req.name
+											? 'Assign a singer before finishing'
+											: req.head
+												? 'Done'
+												: 'Play earlier songs first'}
+										aria-label="Done"
 										name="id"
 										value={req.id}
-										class="rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700"
+										class="grid size-8 w-full place-items-center rounded bg-green-700 text-sm font-medium hover:bg-green-600 disabled:opacity-30"
 									>
-										Undo
+										<CircleCheckBig class="size-5" />
 									</button>
 								</form>
+							</div>
+						{/snippet}
+					</PendingQueue>
+				{/if}
+
+				{#if data.deferred.length}
+					<section class="mt-6 space-y-2">
+						<h2 class="font-semibold text-amber-200">Deferred ({data.deferred.length})</h2>
+						{#each data.deferred as song (song.id)}
+							<article
+								tabindex="-1"
+								id={`request-${song.id}`}
+								class="rounded-lg border border-amber-900 bg-amber-950/20 p-3 text-sm"
+							>
+								<div class="flex items-center justify-between gap-2">
+									<div class="min-w-0">
+										<p class="truncate font-medium">
+											<button
+												type="button"
+												class="underline decoration-gray-600 underline-offset-4 hover:text-purple-300"
+												onclick={() => rotation.showSinger(song.name)}>{song.name}</button
+											>
+											· {song.title || 'Song not listed'}
+										</p>
+										{#if song.artist}<p class="truncate text-xs text-gray-400">
+												{song.artist}
+											</p>{:else if !song.title}<button
+												type="button"
+												onclick={() => openTurn(song)}
+												class="text-cyan-300">Add song</button
+											>{/if}
+										{#if unread.includes(song.id)}<span class="text-xs text-cyan-300"
+												>New request</span
+											>{/if}
+									</div>
+									{@render removeSong(song)}
+								</div>
+								{#if song.head}
+									<p class="mt-1 text-xs text-amber-200">
+										{song.grace
+											? 'Grace until ' + formatTime(song.until)
+											: 'Grace ended · Waiting for host'}
+									</p>
+								{/if}
 							</article>
 						{/each}
-					</div>
+					</section>
 				{/if}
-			{/if}
-		</section>
-	</div>
+				<section class="mt-6">
+					<button
+						type="button"
+						onclick={() => (completedOpen = !completedOpen)}
+						aria-expanded={completedOpen}
+						class="mb-3 flex w-full items-center justify-between gap-3 rounded px-1 py-1 text-left hover:bg-gray-900/70"
+					>
+						<h2 class="text-sm font-medium tracking-wide text-gray-400 uppercase">
+							Completed ({data.done.length})
+						</h2>
 
+						<ChevronRight
+							class="size-5 text-gray-500 transition-transform {completedOpen ? 'rotate-90' : ''}"
+						/>
+					</button>
+
+					{#if completedOpen}
+						{#if data.done.length === 0}
+							<p class="text-sm text-gray-600">None yet</p>
+						{:else}
+							<div class="space-y-2">
+								{#each data.done as req (req.id)}
+									{@const randomLabel = randomRequestLabel(req)}
+									<article class="flex items-center gap-2 rounded bg-gray-900/60 p-2 text-sm">
+										<div class="min-w-0 flex-1">
+											<div class="flex min-w-0 items-center gap-2">
+												{#if req.title}
+													<div class="truncate text-gray-300">{req.title}</div>
+												{:else}
+													<button
+														type="button"
+														class="text-cyan-300 hover:underline"
+														onclick={() => openTurn(req)}>+ Add song</button
+													>
+												{/if}
+												{#if randomLabel}
+													<span
+														class="shrink-0 rounded bg-cyan-950 px-1.5 py-0.5 text-[0.6rem] font-medium text-cyan-100"
+													>
+														{randomLabel}
+													</span>
+												{/if}
+											</div>
+											<div class="truncate text-xs text-gray-500">
+												{req.artist ? req.artist + ' · ' : ''}{req.name}
+											</div>
+										</div>
+										<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
+											<input type="hidden" name="status" value="pending" />
+											<button
+												type="submit"
+												name="id"
+												value={req.id}
+												class="rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700"
+											>
+												Undo
+											</button>
+										</form>
+									</article>
+								{/each}
+							</div>
+						{/if}
+					{/if}
+				</section>
+			</div>
+		</div>
+	</div>
 	{#key JSON.stringify([data.eventinfo.code, data.eventinfo.musicUrl])}
 		<BackgroundMusic
 			eventCode={data.eventinfo.code}

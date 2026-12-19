@@ -1,3 +1,4 @@
+import { checkAdmission } from '$lib/server/admission';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail } from '@sveltejs/kit';
 import {
@@ -281,9 +282,18 @@ export const actions = {
 			artist
 		);
 
-		const result = await locals.db.$client
-			.prepare(
-				`
+		// A concurrent arrival can take the last place between the read and the insert.
+		// Recheck the cap against the new queue before retrying the conditional write.
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const admission = await checkAdmission(locals.db, eventCode, name);
+			if (!admission.allowed)
+				return fail(403, {
+					error:
+						'New singers are closed for now. Singers already in the rotation can still request songs.',
+				});
+			const result = await locals.db.$client
+				.prepare(
+					`
       INSERT INTO requests (
         session_id,
         name,
@@ -295,23 +305,30 @@ export const actions = {
         random_list_kind
       )
       SELECT ?, ?, ?, ?, e.code, ?, ?, ? FROM events e
-      WHERE e.code = ? AND e.status = 'active' AND e.requests_open = 1;
+      WHERE e.code = ? AND e.status = 'active' AND e.requests_open = 1
+        AND (? IS NULL OR ? = (SELECT COALESCE(MAX(id),0) FROM requests WHERE event_code = e.code));
 		`
-			)
-			.bind(
-				sessionId,
-				name,
-				title,
-				artist,
-				randomSource.fromRandomList,
-				randomSource.randomListTitle,
-				randomSource.randomListKind,
-				eventCode
-			)
-			.run();
+				)
+				.bind(
+					sessionId,
+					name,
+					title,
+					artist,
+					randomSource.fromRandomList,
+					randomSource.randomListTitle,
+					randomSource.randomListKind,
+					eventCode,
+					admission.latest,
+					admission.latest
+				)
+				.run();
 
-		if (!result.meta.changes)
-			return fail(409, { error: 'Your request wasn’t sent. This event isn’t accepting requests.' });
-		return { success: true };
+			if (result.meta.changes) return { success: true };
+			if (admission.latest === null) break;
+		}
+		const [event] = await locals.db.select().from(events).where(eq(events.code, eventCode));
+		if (event?.requestsOpen && event.status === 'active')
+			return fail(422, { error: 'The queue changed. Please send your request again.' });
+		return fail(409, { error: 'Your request wasn’t sent. This event isn’t accepting requests.' });
 	},
 } satisfies Actions;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick, type Snippet } from 'svelte';
 	import ConfirmAction from './confirm-action.svelte';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
@@ -8,12 +9,16 @@
 
 	let {
 		singers,
+		deferred,
 		refresh,
 		jump,
+		children,
 	}: {
 		singers: PageData['singers'];
+		deferred: PageData['deferred'];
 		refresh: () => Promise<void>;
 		jump: (id: number) => void;
+		children: Snippet;
 	} = $props();
 
 	let dialog: HTMLDialogElement;
@@ -61,15 +66,33 @@
 		};
 	};
 
+	export async function showSinger(singer: string) {
+		regulars = false;
+		message = error = '';
+		await tick();
+		dialog.showModal();
+		const row = document.getElementById('rotation-' + encodeURIComponent(singerKey(singer)));
+		row?.focus({ preventScroll: true });
+		row?.scrollIntoView({ block: 'center' });
+	}
+
+	function showRequest(id: number) {
+		dialog.close();
+		jump(id);
+	}
+
 	let regulars = $state(false);
 	let name = $state('');
 	let busy = $state(false);
 	let message = $state('');
 	let error = $state('');
+	const holds = $derived(
+		new Map(deferred.filter((song) => song.head).map((song) => [song.id, song]))
+	);
 	const visible = $derived(regulars ? singers.filter((s) => s.regular) : singers);
 	const duplicate = $derived(singers.some((s) => singerKey(s.name) === singerKey(name)));
 
-	const save: SubmitFunction = ({ formData, cancel }) => {
+	const save: SubmitFunction = ({ action, formData, cancel }) => {
 		if (busy) {
 			cancel();
 			return;
@@ -83,8 +106,13 @@
 				if (op === 'add') {
 					name = '';
 					regulars = false;
-				} else if (!op) message = 'Manual performance undone.';
-			} else error = 'Could not confirm that change. Check the rotation before trying again.';
+				} else if (action.searchParams.has('/undoPerformance'))
+					message = 'Manual performance undone.';
+			} else
+				error =
+					result.type === 'failure' && typeof result.data?.error === 'string'
+						? result.data.error
+						: 'Could not confirm that change. Check the rotation before trying again.';
 			await refresh();
 			busy = false;
 		};
@@ -121,11 +149,12 @@
 					onclick={() => dialog.close()}><X class="size-5" /></button
 				>
 			</div>
+			{@render children()}
 			<form method="POST" action="?/singer" use:enhance={save} class="flex gap-2">
 				<input
 					name="name"
 					aria-label="Singer name"
-					placeholder="Singer name"
+					placeholder="Singer or group name"
 					bind:value={name}
 					autocomplete="off"
 					required
@@ -164,7 +193,12 @@
 		</div>
 		<ol class="min-h-0 divide-y divide-gray-800 overflow-y-auto">
 			{#each visible as singer (singerKey(singer.name))}
-				<li class="flex items-center gap-2 px-3 py-3">
+				{@const hold = singer.nextRequest && holds.get(singer.nextRequest.id)}
+				<li
+					id={'rotation-' + encodeURIComponent(singerKey(singer.name))}
+					tabindex="-1"
+					class="flex flex-wrap items-center gap-2 px-3 py-3 focus:bg-purple-950/50 focus:outline-none"
+				>
 					<form method="POST" action="?/singer" use:enhance={save}>
 						<input type="hidden" name="name" value={singer.name} />
 						<button
@@ -186,6 +220,19 @@
 					</form>
 					<div class="min-w-0 flex-1">
 						<div class="font-medium wrap-anywhere">{singer.name}</div>
+						{#if singer.slot !== undefined}
+							<p class="text-xs font-medium text-purple-300">#{singer.slot + 1} · {singer.wait}</p>
+						{:else if hold}
+							<p class="text-xs text-amber-300">
+								Deferred · {hold.grace
+									? 'Grace until ' +
+										new Date(hold.until).toLocaleTimeString([], {
+											hour: 'numeric',
+											minute: '2-digit',
+										})
+									: 'Grace ended'}
+							</p>
+						{/if}
 						<p class="text-xs text-gray-400">
 							{singer.count}
 							{singer.count === 1 ? 'song' : 'songs'} · {singer.lastSang
@@ -198,20 +245,35 @@
 									? 'Last time unknown'
 									: 'Not yet sung'}
 						</p>
-						{#if singer.nextRequest}
+						{#if singer.queue.length > 1}
+							<details class="mt-1 text-xs text-cyan-300">
+								<summary class="cursor-pointer truncate py-1 hover:underline"
+									>{singer.queue.length} pending · {singer.queue[0].title}</summary
+								>
+								<ol class="divide-y divide-gray-800">
+									{#each singer.queue as song (song.id)}
+										<li>
+											<button
+												type="button"
+												onclick={() => showRequest(song.id)}
+												class="block w-full py-2 text-left hover:underline"
+											>
+												<span class="block wrap-anywhere">{song.title}</span>
+												<span class="text-gray-400">{song.wait}</span>
+											</button>
+										</li>
+									{/each}
+								</ol>
+							</details>
+						{:else if singer.nextRequest}
 							{@const next = singer.nextRequest}
 							<button
 								type="button"
 								title={`Jump to ${next.title}`}
-								onclick={() => {
-									dialog.close();
-									jump(next.id);
-								}}
+								onclick={() => showRequest(next.id)}
 								class="mt-1 flex max-w-full items-center gap-1 rounded py-1 text-left text-xs text-cyan-300 hover:underline"
 							>
-								<span class="shrink-0">{singer.pendingCount} pending ·</span><span class="truncate"
-									>{next.title}</span
-								><ArrowRight class="size-3 shrink-0" />
+								<span class="truncate">{next.title}</span><ArrowRight class="size-3 shrink-0" />
 							</button>
 						{/if}
 					</div>
@@ -240,6 +302,20 @@
 								>Sang</button
 							>
 						</form>
+						{#if singer.slot !== undefined && singer.nextRequest}
+							<form method="POST" action="?/rotationAction" use:enhance={save}>
+								<input type="hidden" name="id" value={singer.nextRequest.id} />
+								<button
+									name="kind"
+									value="defer"
+									disabled={busy}
+									aria-label={`Defer ${singer.name}`}
+									title="Hold this singer’s songs with a two-minute grace period"
+									class="w-full rounded py-1.5 text-sm text-amber-300 hover:bg-amber-950 disabled:opacity-50"
+									>Defer</button
+								>
+							</form>
+						{/if}
 						{#if singer.lastManualId !== null}
 							<form method="POST" action="?/undoPerformance" use:enhance={save}>
 								<button
@@ -252,6 +328,32 @@
 							</form>
 						{/if}
 					</div>
+					{#if hold}
+						<form
+							method="POST"
+							action="?/rotationAction"
+							use:enhance={save}
+							class="flex basis-full justify-end gap-2 text-sm"
+						>
+							<input type="hidden" name="id" value={hold.id} />
+							<button
+								name="kind"
+								value="front"
+								disabled={busy}
+								aria-label={`Bring back ${singer.name} first`}
+								class="rounded bg-purple-700 px-3 py-2 hover:bg-purple-600 disabled:opacity-50"
+								>Bring back first</button
+							>
+							<button
+								name="kind"
+								value="next"
+								disabled={busy}
+								aria-label={`Bring back ${singer.name} next round`}
+								class="rounded bg-gray-800 px-3 py-2 hover:bg-gray-700 disabled:opacity-50"
+								>Next round</button
+							>
+						</form>
+					{/if}
 				</li>
 			{:else}
 				<li class="p-6 text-center text-sm text-gray-400">

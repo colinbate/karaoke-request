@@ -8,6 +8,8 @@ export const events = sqliteTable('events', {
 	code: text('code').notNull().unique(),
 	name: text('name').notNull(),
 	requestsOpen: integer('requests_open', { mode: 'boolean' }).notNull().default(true),
+	rotationLimit: integer('rotation_limit').default(90),
+	newcomerCutoff: text('newcomer_cutoff'),
 	musicUrl: text('music_url'),
 	displayColors: text('display_colors', { mode: 'json' }).$type<DisplayColors>(),
 	status: text('status').notNull().default('upcoming').$type<EventStatus>(),
@@ -64,6 +66,21 @@ export const requests = sqliteTable('requests', {
 		.notNull()
 		.default(sql`(strftime('%FT%H:%M:%fZ', 'now'))`),
 	updatedAt: text('updated_at')
+		.notNull()
+		.default(sql`(strftime('%FT%H:%M:%fZ', 'now'))`),
+});
+
+export const rotationActions = sqliteTable('rotation_actions', {
+	id: integer('id').primaryKey({ autoIncrement: true }),
+	eventCode: text('event_code')
+		.notNull()
+		.references(() => events.code, { onDelete: 'cascade' }),
+	requestId: integer('request_id')
+		.notNull()
+		.references(() => requests.id, { onDelete: 'cascade' }),
+	kind: text('kind').notNull().$type<'move' | 'defer' | 'front' | 'next'>(),
+	targetId: integer('target_id'),
+	createdAt: text('created_at')
 		.notNull()
 		.default(sql`(strftime('%FT%H:%M:%fZ', 'now'))`),
 });

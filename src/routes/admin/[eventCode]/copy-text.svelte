@@ -28,8 +28,11 @@
 </script>
 
 <button
+	type="button"
 	aria-label="Copy"
-	class="flex size-8 items-center justify-center rounded hover:bg-white/20"
+	disabled={!text}
+	title={text ? 'Copy song' : 'No song to copy'}
+	class="flex size-8 items-center justify-center rounded enabled:hover:bg-white/20 disabled:opacity-20"
 	onclick={writeToClipboard}
 >
 	{#if copyState === 'success'}
