@@ -2,6 +2,8 @@ export type MusicPlayer = {
 	playVideo(): void;
 	pauseVideo(): void;
 	getVolume(): number;
+	isMuted(): boolean;
+	unMute(): void;
 	setVolume(volume: number): void;
 	getCurrentTime(): number;
 	destroy(): void;

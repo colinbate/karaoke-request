@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { onMount, tick } from 'svelte';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import { Music, Pause, Play, Settings2, RotateCcw, X } from '@lucide/svelte';
+	import { Music, Pause, Play, Settings2, RotateCcw, Volume2, VolumeX, X } from '@lucide/svelte';
 	import { youtubeVideo } from '$lib/youtube';
 	import {
 		fadeVolume,
@@ -36,11 +36,28 @@
 	let started = $state(false);
 	let fadingOut = $state(false);
 	let cancelFade: (() => void) | undefined;
-	let targetVolume: number | undefined;
+	// The host's listening level is independent of each video's resume position
+	// and of temporary volume changes during fades.
+	const volumeKey = 'karaoke-background-volume';
+	let targetVolume = $state(50);
 	let playing = false;
 	let ready = false;
 	let lastResume = 0;
 	let restartAvailable = $state(false);
+
+	function adjustVolume(level: number) {
+		targetVolume = level;
+		try {
+			localStorage.setItem(volumeKey, String(level));
+		} catch {
+			/* The slider still works for this session. */
+		}
+		if (!player || !started || fadingOut) return;
+		cancelFade?.();
+		cancelFade = undefined;
+		player.setVolume(level);
+		if (level > 0 && player.isMuted()) player.unMute();
+	}
 
 	function restart() {
 		hide(true);
@@ -53,8 +70,6 @@
 			return;
 		}
 		const volume = player.getVolume();
-		// A quick pause during fade-in should keep the original listening level.
-		if (!cancelFade) targetVolume = volume;
 		cancelFade?.();
 		fadingOut = true;
 		cancelFade = fadeVolume(player, volume, 0, () => hide());
@@ -77,7 +92,6 @@
 
 	function hide(ended = false) {
 		attempt++;
-		if (player && started && !cancelFade) targetVolume = player.getVolume();
 		cancelFade?.();
 		cancelFade = undefined;
 		fadingOut = false;
@@ -85,7 +99,7 @@
 		if (ended) remember(0);
 		else checkpoint();
 		started = false;
-		if (ready && player && targetVolume !== undefined) {
+		if (ready && player) {
 			// Restore the slider only after pausing so the next embed doesn't inherit silence.
 			player.pauseVideo();
 			player.setVolume(targetVolume);
@@ -100,6 +114,10 @@
 
 	onMount(() => {
 		try {
+			const saved = localStorage.getItem(volumeKey);
+			const level = Number(saved);
+			if (saved?.trim() && Number.isInteger(level) && level >= 0 && level <= 100)
+				targetVolume = level;
 			const time = Number(localStorage.getItem(storageKey));
 			if (Number.isSafeInteger(time) && time > 0 && (!video?.end || time < video.end))
 				position = time;
@@ -135,7 +153,6 @@
 						status = '';
 						if (!player) return;
 						ready = true;
-						targetVolume ??= player.getVolume();
 						player.setVolume(0);
 						player.playVideo();
 					},
@@ -147,7 +164,7 @@
 						}
 						if (!player || fadingOut) return;
 						if (data === 1) {
-							if (!started && targetVolume !== undefined) {
+							if (!started) {
 								cancelFade = fadeVolume(player, 0, targetVolume, () => {
 									cancelFade = undefined;
 								});
@@ -157,7 +174,7 @@
 							status = '';
 						} else if (data === 2 && started) {
 							playing = false;
-							if (cancelFade && targetVolume !== undefined) {
+							if (cancelFade) {
 								cancelFade();
 								cancelFade = undefined;
 								player.setVolume(targetVolume);
@@ -287,13 +304,44 @@
 
 <div
 	class={[
-		'shrink-0 border-t border-gray-800 bg-gray-900 text-sm',
+		'@container shrink-0 border-t border-gray-800 bg-gray-900 text-sm',
 		open &&
 			'min-[1360px]:fixed min-[1360px]:right-4 min-[1360px]:bottom-4 min-[1360px]:w-92 min-[1360px]:overflow-hidden min-[1360px]:rounded-xl min-[1360px]:border min-[1360px]:shadow-2xl',
 	]}
 >
 	<div class="flex items-center gap-2 px-3 py-2">
-		<Music class="size-4 shrink-0 text-purple-300" />
+		{#if video && !restartAvailable}
+			<span
+				role="status"
+				class={['min-w-0 flex-1 text-xs', !status && !fadingOut && 'hidden @[31rem]:block']}
+			>
+				{fadingOut ? 'Fading out…' : status || 'Background music'}
+			</span>
+			<label
+				class="flex min-w-0 flex-[2] items-center gap-2 @[31rem]:max-w-56"
+				title="Background music volume"
+			>
+				{#if targetVolume === 0}
+					<VolumeX class="hidden size-4 shrink-0 text-gray-400 @[22rem]:block" />
+				{:else}
+					<Volume2 class="hidden size-4 shrink-0 text-purple-300 @[22rem]:block" />
+				{/if}
+				<input
+					type="range"
+					aria-label="Background music volume"
+					aria-valuetext={`${targetVolume}%`}
+					min="0"
+					max="100"
+					step="1"
+					value={targetVolume}
+					oninput={(event) => adjustVolume(event.currentTarget.valueAsNumber)}
+					class="h-8 min-w-0 flex-1 cursor-pointer accent-purple-400"
+				/>
+				<span class="w-9 text-right text-xs text-gray-300 tabular-nums">{targetVolume}%</span>
+			</label>
+		{:else}
+			<Music class="size-4 shrink-0 text-purple-300" />
+		{/if}
 		{#if restartAvailable}
 			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
 				<span role="alert" class="flex-1 basis-36 text-xs text-amber-200">{status}</span>
@@ -308,9 +356,6 @@
 				><X class="size-4" /></button
 			>
 		{:else if open}
-			<span role="status" class="flex-1 text-xs"
-				>{fadingOut ? 'Fading out…' : status || 'Background music'}</span
-			>
 			<button
 				class="flex shrink-0 items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
 				onclick={pauseAndHide}
@@ -319,7 +364,6 @@
 					hide{:else}<X class="size-4" /> Close{/if}
 			</button>
 		{:else if video}
-			<span class="flex-1 truncate">Background music</span>
 			{#if position}
 				<button
 					aria-label="Reset playback position"
@@ -332,9 +376,15 @@
 				class="flex shrink-0 items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
 				onclick={() => play()}
 			>
-				<Play class="size-4" />{position
-					? `Resume ${Math.floor(position / 60)}:${String(position % 60).padStart(2, '0')}`
-					: 'Play'}
+				<Play class="size-4" />
+				{#if position}
+					<span
+						><span class="@max-[26rem]:sr-only">Resume</span>
+						{Math.floor(position / 60)}:{String(position % 60).padStart(2, '0')}</span
+					>
+				{:else}
+					Play
+				{/if}
 			</button>
 			<button
 				class="rounded p-2 hover:bg-gray-800"
