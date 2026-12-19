@@ -68,6 +68,12 @@ export function playerErrorMessage(code: number) {
 	return `YouTube stopped playback (error ${code}). Close and press Play to resume.`;
 }
 
+// Keep the saved position intact until playback succeeds or the host resets it.
+export function retryResumeAt(code: number, position: number, start: number, retried: boolean) {
+	if (code !== 5 || retried || position <= start) return null;
+	return Math.max(start, position - 5);
+}
+
 export function shouldResume(code: number, started: boolean, lastResume: number, now: number) {
 	return started && ![2, 100, 101, 150].includes(code) && now - lastResume > 30000;
 }

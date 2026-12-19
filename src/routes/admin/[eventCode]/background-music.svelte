@@ -10,6 +10,7 @@
 		playerTarget,
 		loadPlayer,
 		shouldResume,
+		retryResumeAt,
 		type MusicPlayer,
 	} from '$lib/youtube-player';
 
@@ -39,6 +40,12 @@
 	let playing = false;
 	let ready = false;
 	let lastResume = 0;
+	let restartAvailable = $state(false);
+
+	function restart() {
+		hide(true);
+		void play();
+	}
 
 	function pauseAndHide() {
 		if (!player || !playing || fadingOut) {
@@ -87,6 +94,7 @@
 		player?.destroy();
 		player = undefined;
 		open = false;
+		restartAvailable = false;
 		status = '';
 	}
 
@@ -101,11 +109,12 @@
 		return () => hide();
 	});
 
-	async function play() {
+	async function play(retryStart?: number) {
 		if (!video || open) return;
 		const current = ++attempt;
+		const start = video.start;
 		open = true;
-		status = 'Loading YouTube…';
+		status = retryStart === undefined ? 'Loading YouTube…' : 'Retrying playback…';
 		try {
 			await tick();
 			const api = await loadPlayer();
@@ -117,7 +126,7 @@
 				playerVars: {
 					origin: window.location.origin,
 					playsinline: 1,
-					start: position || video.start,
+					start: retryStart ?? (position || start),
 					...(video.end && { end: video.end }),
 				},
 				events: {
@@ -162,11 +171,31 @@
 					onError({ data }) {
 						if (current !== attempt) return;
 						console.warn('YouTube player error', data);
-						if (shouldResume(data, started, lastResume, Date.now())) {
-							// Rebuild the player at the saved position, as pressing Resume would.
-							lastResume = Date.now();
+						if (fadingOut) {
 							hide();
-							play();
+							return;
+						}
+						const now = Date.now();
+						const midSong = shouldResume(data, started, lastResume, now);
+						// hide() checkpoints a running player. A failed start has no
+						// trustworthy new time, so retry without changing the saved one.
+						if (midSong) {
+							lastResume = now;
+							hide();
+							void play(retryResumeAt(data, position, start, false) ?? position);
+							return;
+						}
+						const earlier = retryResumeAt(data, position, start, retryStart !== undefined);
+						if (!started && earlier !== null) {
+							lastResume = now;
+							hide();
+							void play(earlier);
+							return;
+						}
+						if (data === 5 && (retryStart !== undefined || position > start)) {
+							hide();
+							restartAvailable = true;
+							status = 'YouTube couldn’t resume playback (error 5).';
 							return;
 						}
 						status = playerErrorMessage(data);
@@ -265,7 +294,20 @@
 >
 	<div class="flex items-center gap-2 px-3 py-2">
 		<Music class="size-4 shrink-0 text-purple-300" />
-		{#if open}
+		{#if restartAvailable}
+			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+				<span role="alert" class="flex-1 basis-36 text-xs text-amber-200">{status}</span>
+				<button
+					class="flex items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
+					onclick={restart}
+				>
+					<RotateCcw class="size-4" /> Play from beginning
+				</button>
+			</div>
+			<button aria-label="Close" class="rounded p-2 hover:bg-gray-800" onclick={() => hide()}
+				><X class="size-4" /></button
+			>
+		{:else if open}
 			<span role="status" class="flex-1 text-xs"
 				>{fadingOut ? 'Fading out…' : status || 'Background music'}</span
 			>
@@ -288,7 +330,7 @@
 			{/if}
 			<button
 				class="flex shrink-0 items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
-				onclick={play}
+				onclick={() => play()}
 			>
 				<Play class="size-4" />{position
 					? `Resume ${Math.floor(position / 60)}:${String(position % 60).padStart(2, '0')}`
