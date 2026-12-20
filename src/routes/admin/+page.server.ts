@@ -98,6 +98,7 @@ export const actions = {
 			venueCode: venueName ? code : venue || null,
 			code,
 			name,
+			hideExplicit: formData.has('hideExplicit'),
 			requestsOpen: formData.get('pauseRequests') !== 'on',
 			eventDate: eventDate || new Date().toISOString().slice(0, 10),
 		});

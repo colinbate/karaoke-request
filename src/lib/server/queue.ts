@@ -1,3 +1,4 @@
+import { isExplicit } from './moderation';
 import { requestUrl } from '$lib/server/venue';
 import { schedule, admissionClosed } from '$lib/schedule';
 import { singerRotation, singerKey } from '$lib/rotation';
@@ -104,6 +105,7 @@ export async function getQueueData(db: ORM, eventCode: string, url: URL) {
 	const linkedListIds = new Set(linkedLists.map((link) => link.listId));
 	const adminSongLists: RandomPickerList[] = [];
 	for (const row of activeSongListEntries) {
+		if (eventinfo[0].hideExplicit && isExplicit(row.entryTitle, row.entryArtist)) continue;
 		let list = adminSongLists.find((item) => item.id === row.listId);
 		if (!list) {
 			list = {

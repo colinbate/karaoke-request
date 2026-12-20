@@ -1,7 +1,11 @@
 <script lang="ts">
+	import { explicitLookup, explicitTracks } from '$lib/moderation';
+	import type { Assessment } from '$lib/server/suitability';
+	import HostDialog from './host-dialog.svelte';
 	import ConfirmAction from './confirm-action.svelte';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { onMount, tick } from 'svelte';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import type { PageData, PageProps } from './$types';
@@ -33,6 +37,8 @@
 	import BackgroundMusic from './background-music.svelte';
 	import CopyText from './copy-text.svelte';
 	import {
+		Ban,
+		SearchCheck,
 		ChevronRight,
 		CircleCheckBig,
 		Image as ImageIcon,
@@ -41,6 +47,7 @@
 		Palette,
 		Plus,
 		RefreshCw,
+		Settings,
 		Trash2,
 		SquareArrowOutUpRight,
 		X,
@@ -90,16 +97,23 @@
 
 	const enhanceQueue: SubmitFunction = async ({ formData, cancel }) => {
 		if (formData.get('status') === 'removed') {
+			const declining = formData.has('decline');
 			const req = [...data.pending, ...data.deferred].find(
 				(row) => row.id === Number(formData.get('id'))
 			);
 			if (
 				!req ||
-				!(await confirmation.ask(
-					req.title
-						? `Remove “${req.title}”${req.name ? ' for ' + req.name : ''}?`
-						: `Remove this turn for ${req.name}?`,
-					'This removes the turn from the queue without counting a performance.'
+				!(await (declining ? declineConfirmation : confirmation).ask(
+					declining
+						? `Decline “${req.title}” for ${req.name}?`
+						: req.title
+							? `Remove “${req.title}”${req.name ? ' for ' + req.name : ''}?`
+							: `Remove this turn for ${req.name}?`,
+					declining
+						? req.sessionId.startsWith('kiosk:')
+							? 'This kiosk request will be removed. Please let the singer know in person.'
+							: 'The singer will see a notice on their request page asking them to choose another song.'
+						: 'This removes the turn from the queue without counting a performance.'
 				))
 			) {
 				cancel();
@@ -136,7 +150,11 @@
 	let storedDisplayState = $state<DisplayState | null>(null);
 	let channel: BroadcastChannel | null = null;
 	let songs: Song[] = $state.raw([]);
-	const searchSongs = $derived(createSongSearch(songs));
+	const hideExplicit = $derived(data.eventinfo.hideExplicit);
+	const isExplicit = $derived(explicitLookup(explicitTracks(songs)));
+	const searchSongs = $derived(
+		createSongSearch(hideExplicit ? songs.filter((song) => !song[S.EXPLICIT]) : songs)
+	);
 	let manualName = $state('');
 	let manualSearch = $state('');
 	let selectedManualSong = $state<ManualSong | null>(null);
@@ -163,7 +181,8 @@
 		{ mode: 'promotion', label: 'QR promo' },
 		{ mode: 'break', label: 'Intermission' },
 	] as const;
-	let listsDialog = $state<HTMLDialogElement>();
+	let settingsDialog: HostDialog;
+	let listsDialog: HostDialog;
 
 	const displayState = $derived(storedDisplayState ?? fallbackDisplayState);
 	const activeListCount = $derived(data.randomLists.filter((list) => list.active).length);
@@ -229,6 +248,11 @@
 			onData: (next) => {
 				if (next.eventinfo.code !== data.eventinfo.code) return;
 				unread = guestArrivals(data, next, unread, next.eventinfo.code);
+				if (
+					next.eventinfo.hideExplicit &&
+					displayState.songList?.songs.some((song) => isExplicit(song.title, song.artist))
+				)
+					clearSongList();
 				data = next;
 				const current = displayState.upNext;
 				if (current?.requestId) {
@@ -332,13 +356,44 @@
 		manualSearch = '';
 	}
 
-	function openListsDialog() {
-		listsDialog?.showModal();
-	}
+	let reviewDialog: HostDialog;
+	let reviewing = $state<{ title: string; artist: string }>();
+	let assessment = $state<Assessment>();
+	let reviewError = $state('');
+	const assessments = new SvelteMap<string, Assessment>();
 
-	function closeListsDialog() {
-		listsDialog?.close();
-	}
+	const reviewRequest: SubmitFunction<{ assessment: Assessment }, { error: string }> = ({
+		formData,
+		cancel,
+	}) => {
+		const id = Number(formData.get('id'));
+		const song = [...data.pending, ...data.deferred].find((row) => row.id === id);
+		if (!song || !data.eventinfo.showSuitability) {
+			cancel();
+			return;
+		}
+		const key = JSON.stringify([song.title, song.artist]);
+		reviewing = { title: song.title, artist: song.artist };
+		const selected = reviewing;
+		assessment = assessments.get(key);
+		reviewError = '';
+		reviewDialog.showModal();
+		if (assessment) {
+			cancel();
+			return;
+		}
+		return ({ result }) => {
+			if (result.type === 'success' && result.data?.assessment) {
+				assessments.set(key, result.data.assessment);
+				if (reviewing === selected) assessment = result.data.assessment;
+			} else if (reviewing === selected) {
+				reviewError =
+					result.type === 'failure'
+						? (result.data?.error ?? 'Could not assess this song.')
+						: 'Could not reach the assessment service. Please try again.';
+			}
+		};
+	};
 
 	function randomRequestLabel(request: (typeof data.pending)[number] | (typeof data.done)[number]) {
 		if (!request.fromRandomList || !request.randomListKind || !request.randomListTitle) {
@@ -498,9 +553,55 @@
 		});
 	}
 	let confirmation: ConfirmAction;
+	let declineConfirmation: ConfirmAction;
 </script>
 
 <ConfirmAction bind:this={confirmation} action="Remove turn" destructive />
+
+<ConfirmAction bind:this={declineConfirmation} action="Decline request" destructive />
+
+{#snippet explicitBadge(title: string, artist: string)}
+	{#if isExplicit(title, artist)}
+		<span class="rounded bg-amber-950 px-1.5 py-0.5 text-xs font-medium text-amber-300"
+			>Explicit</span
+		>
+	{/if}
+{/snippet}
+
+{#snippet reviewSong(req: PageData['done'][number], stacked = false)}
+	{@const canDecline = !req.sessionId.startsWith('admin:')}
+	{#if req.title && data.eventinfo.showSuitability}
+		<div class={['flex shrink-0 gap-2', stacked && 'flex-col sm:flex-row']}>
+			<form method="POST" action="?/assessSong" use:enhance={reviewRequest}>
+				<button
+					name="id"
+					value={req.id}
+					title="Check song suitability"
+					aria-label={`Check suitability of ${req.title}`}
+					aria-haspopup="dialog"
+					class="grid size-8 place-items-center rounded bg-purple-950/60 text-purple-300 hover:bg-purple-900 hover:text-white"
+				>
+					<SearchCheck class="size-5" />
+				</button>
+			</form>
+			{#if canDecline}
+				<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
+					<input type="hidden" name="id" value={req.id} />
+					<input type="hidden" name="status" value="removed" />
+					<button
+						name="decline"
+						value="yes"
+						title="Decline request"
+						aria-label={`Decline ${req.title} for ${req.name}`}
+						class="grid size-8 place-items-center rounded text-rose-400 hover:bg-rose-950 hover:text-rose-200"
+					>
+						<Ban class="size-4" />
+					</button>
+				</form>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
 
 {#snippet removeSong(req: PageData['done'][number])}
 	<form method="POST" action="?/updateStatus" use:enhance={enhanceQueue}>
@@ -525,8 +626,8 @@
 
 <div class="mx-auto flex h-dvh max-w-2xl flex-col overflow-hidden lg:max-w-6xl">
 	<header class="shrink-0 border-b border-gray-800 px-4 py-3">
-		<div class="flex items-center justify-between gap-3">
-			<div class="min-w-0">
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<div class="min-w-0 flex-1 basis-40">
 				<div class="flex items-center gap-3">
 					<a href={resolve('/admin')} aria-label="Back to admin">&larr;</a>
 					<h1 class="truncate text-lg font-semibold">{data.eventinfo.name}</h1>
@@ -553,39 +654,30 @@
 				</SingerRotation>
 				<button
 					type="button"
-					onclick={openListsDialog}
-					class="shrink-0 rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
+					aria-haspopup="dialog"
+					onclick={() => {
+						actionError = '';
+						listsDialog.showModal();
+					}}
+					class="flex shrink-0 items-center gap-1.5 rounded border border-gray-700 px-2 py-1.5 text-sm text-gray-200 hover:bg-gray-800"
 				>
-					Lists
+					<ListMusic class="size-4" /> Lists
+				</button>
+				<button
+					type="button"
+					aria-label="Event settings"
+					aria-haspopup="dialog"
+					title="Event settings"
+					onclick={() => {
+						actionError = '';
+						settingsDialog.showModal();
+					}}
+					class="grid size-[2.125rem] place-items-center rounded border border-gray-700 text-gray-300 hover:bg-gray-800 hover:text-white"
+				>
+					<Settings class="size-4" />
 				</button>
 			</div>
 		</div>
-		<form
-			method="POST"
-			action="?/setRequestsOpen"
-			use:enhance={enhanceQueue}
-			class="mt-2 flex items-center justify-between gap-2 text-sm"
-		>
-			<span
-				role="status"
-				class={data.eventinfo.requestsOpen && !data.newcomersClosed
-					? 'text-emerald-300'
-					: 'text-amber-300'}
-			>
-				{!data.eventinfo.requestsOpen
-					? 'Guest requests paused'
-					: data.newcomersClosed
-						? 'Existing singers only'
-						: 'Guest requests open'}
-			</span>
-			<button
-				name="open"
-				value={data.eventinfo.requestsOpen ? 'no' : 'yes'}
-				class="rounded border border-gray-700 px-3 py-1.5 font-medium hover:bg-gray-800"
-			>
-				{data.eventinfo.requestsOpen ? 'Pause requests' : 'Open requests'}
-			</button>
-		</form>
 		{#if queueStale}
 			<p role="status" class="mt-2 text-sm text-amber-300">
 				Queue updates interrupted. Showing the last loaded queue; retrying automatically.
@@ -596,23 +688,134 @@
 		{/if}
 	</header>
 
-	<dialog
-		bind:this={listsDialog}
-		class="m-4 w-[calc(100vw-2rem)] max-w-lg rounded-lg border border-gray-700 bg-gray-900 p-0 text-gray-100 backdrop:bg-black/60 sm:m-auto sm:w-full"
-	>
-		<div class="flex items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
-			<h2 class="font-semibold">Event Lists</h2>
-			<button
-				type="button"
-				onclick={closeListsDialog}
-				aria-label="Close lists"
-				class="grid size-8 place-items-center rounded text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-			>
-				<X class="size-5" />
-			</button>
-		</div>
+	<HostDialog bind:this={reviewDialog} title="Song suitability">
+		{#if reviewing}
+			<div class="space-y-4 p-4">
+				<div class="wrap-anywhere">
+					<h3 class="text-xl font-semibold">{reviewing.title}</h3>
+					{#if reviewing.artist}<p class="text-gray-400">{reviewing.artist}</p>{/if}
+					{#if isExplicit(reviewing.title, reviewing.artist)}
+						<p class="mt-2 text-sm text-amber-300">Marked explicit in the catalog</p>
+					{/if}
+				</div>
+				{#if reviewError}
+					<p role="alert" class="text-sm text-amber-200">{reviewError}</p>
+				{:else if assessment}
+					<div role="status" class="space-y-4 text-sm">
+						<section class="space-y-2 rounded-lg bg-gray-900 p-3">
+							<h3 class="flex items-center justify-between gap-2 font-semibold">
+								Audience
+								<span
+									class={[
+										'rounded px-2 py-1',
+										assessment.audience === 'All ages'
+											? 'bg-emerald-950 text-emerald-200'
+											: 'bg-amber-950 text-amber-200',
+									]}>{assessment.audience}</span
+								>
+							</h3>
+							<p class="leading-relaxed text-gray-200">{assessment.reason}</p>
+						</section>
+						<section class="space-y-2 rounded-lg bg-gray-900 p-3">
+							<h3 class="flex items-center justify-between gap-2 font-semibold">
+								Mood
+								<span class="rounded bg-purple-950 px-2 py-1 text-purple-200"
+									>{assessment.mood}</span
+								>
+							</h3>
+							<p class="leading-relaxed text-gray-200">{assessment.fit}</p>
+						</section>
+						<p class="text-xs text-gray-400">
+							AI estimate based on song metadata. Check the lyrics if the exact version matters.
+						</p>
+					</div>
+				{:else}
+					<p role="status" class="animate-pulse py-4 text-sm text-purple-200">
+						Assessing audience and mood…
+					</p>
+				{/if}
+			</div>
+		{/if}
+	</HostDialog>
 
-		<div class="max-h-[70dvh] overflow-y-auto p-4">
+	<HostDialog bind:this={settingsDialog} title="Event settings">
+		<div class="divide-y divide-gray-800 px-4 text-sm">
+			<form
+				method="POST"
+				action="?/setRequestsOpen"
+				use:enhance={enhanceQueue}
+				class="flex flex-wrap items-center justify-between gap-3 py-4"
+			>
+				<div>
+					<h3 class="font-medium">Guest requests</h3>
+					<p
+						role="status"
+						class={data.eventinfo.requestsOpen && !data.newcomersClosed
+							? 'text-emerald-300'
+							: 'text-amber-300'}
+					>
+						{!data.eventinfo.requestsOpen
+							? 'Paused'
+							: data.newcomersClosed
+								? 'Existing singers only'
+								: 'Open to everyone'}
+					</p>
+				</div>
+				<button
+					name="open"
+					value={data.eventinfo.requestsOpen ? 'no' : 'yes'}
+					class="rounded border border-gray-700 px-3 py-2 font-medium hover:bg-gray-800"
+				>
+					{data.eventinfo.requestsOpen ? 'Pause requests' : 'Open requests'}
+				</button>
+			</form>
+			<form
+				method="POST"
+				action="?/setExplicitFilter"
+				use:enhance={enhanceQueue}
+				class="flex flex-wrap items-center justify-between gap-3 py-4"
+			>
+				<div>
+					<h3 class="font-medium">Explicit songs</h3>
+					<p role="status" class="text-gray-400">{hideExplicit ? 'Hidden' : 'Allowed'}</p>
+				</div>
+				<button
+					name="hideExplicit"
+					value={hideExplicit ? 'no' : 'yes'}
+					class="rounded border border-gray-700 px-3 py-2 font-medium hover:bg-gray-800"
+				>
+					{hideExplicit ? 'Allow explicit songs' : 'Hide explicit songs'}
+				</button>
+			</form>
+			<form
+				method="POST"
+				action="?/setSuitability"
+				use:enhance={enhanceQueue}
+				class="flex flex-wrap items-center justify-between gap-3 py-4"
+			>
+				<div>
+					<h3 class="font-medium">Suitability and decline</h3>
+					<p role="status" class="text-gray-400">
+						{data.eventinfo.showSuitability ? 'Shown in the queue' : 'Hidden from the queue'}
+					</p>
+				</div>
+				<button
+					name="showSuitability"
+					value={data.eventinfo.showSuitability ? 'no' : 'yes'}
+					class="rounded border border-gray-700 px-3 py-2 font-medium hover:bg-gray-800"
+				>
+					{data.eventinfo.showSuitability ? 'Hide controls' : 'Show controls'}
+				</button>
+			</form>
+		</div>
+		{#if queueStale}<p role="status" class="px-4 pb-4 text-sm text-amber-300">
+				Reconnecting. Settings may be out of date.
+			</p>{/if}
+		{#if actionError}<p role="alert" class="px-4 pb-4 text-sm text-red-300">{actionError}</p>{/if}
+	</HostDialog>
+
+	<HostDialog bind:this={listsDialog} title="Event lists">
+		<div class="p-4">
 			<div class="mb-3 flex items-center justify-between gap-3">
 				<div class="text-sm text-gray-400">
 					{activeListCount} active · {data.randomLists.filter((list) => list.featured).length} featured
@@ -701,7 +904,7 @@
 				{/each}
 			</div>
 		</div>
-	</dialog>
+	</HostDialog>
 
 	<dialog
 		bind:this={colorDialog}
@@ -1244,6 +1447,7 @@
 								</div>
 								{#if req.title}
 									<p class="my-1 text-sm wrap-anywhere text-gray-200">
+										{@render explicitBadge(req.title, req.artist)}
 										{req.title}{#if req.artist}
 											<span class="ml-1 text-gray-400">· {req.artist}</span>{/if}
 									</p>
@@ -1263,6 +1467,7 @@
 								</p>
 							</div>
 
+							{@render reviewSong(req, true)}
 							<div class="grid shrink-0 grid-cols-2 content-start gap-2 sm:flex">
 								{@render removeSong(req)}
 								<CopyText text={req.artist ? `${req.title} ${req.artist}` : req.title} />
@@ -1313,15 +1518,16 @@
 								id={`request-${song.id}`}
 								class="rounded-lg border border-amber-900 bg-amber-950/20 p-3 text-sm"
 							>
-								<div class="flex items-center justify-between gap-2">
-									<div class="min-w-0">
+								<div class="flex items-center gap-2">
+									<div class="min-w-0 flex-1">
 										<p class="truncate font-medium">
 											<button
 												type="button"
 												class="underline decoration-gray-600 underline-offset-4 hover:text-purple-300"
 												onclick={() => rotation.showSinger(song.name)}>{song.name}</button
 											>
-											· {song.title || 'Song not listed'}
+											· {@render explicitBadge(song.title, song.artist)}
+											{song.title || 'Song not listed'}
 										</p>
 										{#if song.artist}<p class="truncate text-xs text-gray-400">
 												{song.artist}
@@ -1334,6 +1540,7 @@
 												>New request</span
 											>{/if}
 									</div>
+									{@render reviewSong(song)}
 									{@render removeSong(song)}
 								</div>
 								{#if song.head}

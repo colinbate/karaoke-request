@@ -1,3 +1,4 @@
+import { isExplicit } from '$lib/server/moderation';
 import { resolveEvent } from '$lib/server/venue';
 import { checkAdmission } from '$lib/server/admission';
 import type { Actions, PageServerLoad } from './$types';
@@ -10,7 +11,7 @@ import {
 	randomLists,
 	requests,
 } from '$lib/server/db/schema';
-import { eq, ne, and, desc, asc, sql } from 'drizzle-orm';
+import { eq, ne, or, and, desc, asc, sql } from 'drizzle-orm';
 import { CODE_REGEX } from '$lib/types';
 import { guestSession, requestSession } from '$lib/server/guest-session';
 import { parseSongValue, songValue, type RandomPickerList } from '$lib/random-lists';
@@ -114,6 +115,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params, url }) => 
 		return {
 			eventCode: linkCode,
 			venueCode: null,
+			hideExplicit: false,
 			betweenEvents: false,
 			isActive: true,
 			eventName: 'Browse Song List',
@@ -138,6 +140,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params, url }) => 
 			eventCode,
 			venueCode,
 			betweenEvents: true,
+			hideExplicit: eventinfo.hideExplicit,
 			isActive: false,
 			eventName: venueName,
 			requestsOpen: false,
@@ -157,7 +160,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params, url }) => 
 				and(
 					sessionId ? eq(requests.sessionId, sessionId) : sql`0`,
 					eq(requests.eventCode, eventCode),
-					ne(requests.status, 'removed')
+					or(ne(requests.status, 'removed'), eq(requests.declined, true))
 				)
 			)
 			.orderBy(desc(requests.createdAt)),
@@ -193,7 +196,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params, url }) => 
 		songs: { id: number; title: string; artist: string }[];
 	}[] = [];
 	for (const row of featuredRows) {
-		if (!row.artist) continue;
+		if (!row.artist || (eventinfo.hideExplicit && isExplicit(row.title, row.artist))) continue;
 		let list = featuredLists.at(-1);
 		if (list?.id !== row.listId) {
 			list = { id: row.listId, title: row.listTitle, songs: [] };
@@ -220,6 +223,12 @@ export const load: PageServerLoad = async ({ locals, cookies, params, url }) => 
 
 	const randomListsForEvent: RandomPickerList[] = [];
 	for (const row of listRows) {
+		if (
+			eventinfo.hideExplicit &&
+			row.kind === 'song' &&
+			isExplicit(row.entryTitle, row.entryArtist)
+		)
+			continue;
 		let list = randomListsForEvent.find((item) => item.id === row.listId);
 		if (!list) {
 			list = {
@@ -245,6 +254,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params, url }) => 
 		venueCode,
 		betweenEvents: false,
 		isActive: status === 'active',
+		hideExplicit: eventinfo.hideExplicit,
 		requestsOpen: eventinfo.requestsOpen,
 		eventName: eventinfo.name,
 		requests: myrequests,
@@ -283,6 +293,10 @@ export const actions = {
 			return fail(400, { error: 'Missing required fields' });
 		}
 
+		const explicit = isExplicit(title, artist);
+		if (explicit && current.hideExplicit)
+			return fail(403, { error: 'This song is unavailable at this event. Please choose another.' });
+
 		const randomSource = await getRandomRequestSource(
 			locals.db,
 			eventCode,
@@ -314,7 +328,7 @@ export const actions = {
         random_list_kind
       )
       SELECT ?, ?, ?, ?, e.code, ?, ?, ? FROM events e
-      WHERE e.code = ? AND e.status = 'active' AND e.requests_open = 1
+      WHERE e.code = ? AND e.status = 'active' AND e.requests_open = 1 AND (e.hide_explicit = 0 OR ? = 0)
         AND (? IS NULL OR ? = (SELECT COALESCE(MAX(id),0) FROM requests WHERE event_code = e.code));
 		`
 				)
@@ -327,6 +341,7 @@ export const actions = {
 					randomSource.randomListTitle,
 					randomSource.randomListKind,
 					eventCode,
+					Number(explicit),
 					admission.latest,
 					admission.latest
 				)

@@ -1,3 +1,5 @@
+import { assessSong } from '$lib/server/suitability';
+import { isExplicit } from '$lib/server/moderation';
 import { FIRST_SLOT } from '$lib/schedule';
 import { singerKey, moveRequest, planCountChange, planSingerEdit } from '$lib/rotation';
 import { youtubeVideo } from '$lib/youtube';
@@ -22,6 +24,76 @@ export const load: PageServerLoad = ({ locals, params, url }) =>
 	getQueueData(locals.db, params.eventCode, url);
 
 export const actions: Actions = {
+	assessSong: async ({ request, locals, params, platform }) => {
+		const id = Number((await request.formData()).get('id'));
+		if (!CODE_REGEX.test(params.eventCode) || !Number.isSafeInteger(id) || id <= 0)
+			return fail(400, { error: 'Choose a queued song.' });
+		const [song] = await locals.db
+			.select({ title: requests.title, artist: requests.artist })
+			.from(requests)
+			.innerJoin(events, eq(requests.eventCode, events.code))
+			.where(
+				and(
+					eq(requests.eventCode, params.eventCode),
+					eq(requests.id, id),
+					eq(requests.status, 'pending'),
+					eq(events.showSuitability, true)
+				)
+			);
+		if (!song?.title.trim())
+			return fail(409, { error: 'This song is no longer queued or suitability checks are off.' });
+		if (song.title.length > 300 || song.artist.length > 300)
+			return fail(400, { error: 'The title or artist is too long to assess.' });
+		if (import.meta.env?.DEV && process.env.KARAOKE_REMOTE_AI !== '1')
+			return fail(503, {
+				error:
+					'Live AI is off in local development. To test it, start the dev server with KARAOKE_REMOTE_AI=1.',
+			});
+		const env = platform?.env;
+		if (!env?.AI || !env.AI_GATEWAY_ID)
+			return fail(503, { error: 'The Cloudflare AI binding or gateway is unavailable.' });
+		try {
+			const assessment = await assessSong(
+				env.AI,
+				env.AI_GATEWAY_ID,
+				song.title,
+				song.artist,
+				isExplicit(song.title, song.artist)
+			);
+			return { assessment };
+		} catch {
+			return fail(502, {
+				error: 'Could not get a reliable assessment. Try again or review the song yourself.',
+			});
+		}
+	},
+
+	setSuitability: async ({ request, locals, params }) => {
+		const value = (await request.formData()).get('showSuitability');
+		if (!CODE_REGEX.test(params.eventCode) || (value !== 'yes' && value !== 'no'))
+			return fail(400, { error: 'Invalid suitability setting.' });
+		const [updated] = await locals.db
+			.update(events)
+			.set({ showSuitability: value === 'yes' })
+			.where(eq(events.code, params.eventCode))
+			.returning({ code: events.code });
+		if (!updated) return fail(404, { error: 'Event not found.' });
+		return { success: true };
+	},
+
+	setExplicitFilter: async ({ request, locals, params }) => {
+		const value = (await request.formData()).get('hideExplicit');
+		if (!CODE_REGEX.test(params.eventCode) || (value !== 'yes' && value !== 'no'))
+			return fail(400, { error: 'Invalid explicit filter.' });
+		const [updated] = await locals.db
+			.update(events)
+			.set({ hideExplicit: value === 'yes' })
+			.where(eq(events.code, params.eventCode))
+			.returning({ code: events.code });
+		if (!updated) return fail(404, { error: 'Event not found.' });
+		return { success: true };
+	},
+
 	setRequestsOpen: async ({ request, locals, params }) => {
 		const open = (await request.formData()).get('open');
 		if (!CODE_REGEX.test(params.eventCode) || (open !== 'yes' && open !== 'no'))
@@ -82,6 +154,13 @@ export const actions: Actions = {
 		if (!CODE_REGEX.test(eventCode) || (!name && !title) || (!title && artist))
 			return fail(400, { error: 'Enter a singer, a song title, or both.' });
 
+		const [eventinfo] = await locals.db.select().from(events).where(eq(events.code, eventCode));
+		if (!eventinfo) return fail(404, { error: 'Event not found' });
+		if (title && eventinfo.hideExplicit && isExplicit(title, artist))
+			return fail(400, {
+				error: 'This title is marked explicit. Select a clean version or choose another song.',
+			});
+
 		if (formData.has('id')) {
 			const id = Number(field('id'));
 			const assign = field('missing') === 'singer';
@@ -119,8 +198,6 @@ export const actions: Actions = {
 			return { success: true, id };
 		}
 
-		const [eventinfo] = await locals.db.select().from(events).where(eq(events.code, eventCode));
-		if (!eventinfo) return fail(404, { error: 'Event not found' });
 		const [added] = await locals.db
 			.insert(requests)
 			.values({
@@ -353,6 +430,7 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		const id = Number(formData.get('id'));
 		const status = formData.get('status');
+		const declining = status === 'removed' && formData.has('decline');
 
 		if (
 			!CODE_REGEX.test(params.eventCode) ||
@@ -369,11 +447,22 @@ export const actions: Actions = {
 		const updatedAt = new Date().toISOString();
 		const [changed] = await locals.db
 			.update(requests)
-			.set({ status, updatedAt, counted: true })
+			.set({
+				status,
+				updatedAt,
+				counted: true,
+				declined: declining,
+			})
 			.where(
 				and(
 					eq(requests.eventCode, params.eventCode),
 					eq(requests.id, id),
+					declining
+						? and(
+								ne(requests.sessionId, `admin:${params.eventCode}`),
+								sql`exists (select 1 from events where code = ${params.eventCode} and show_suitability = 1)`
+							)
+						: undefined,
 					eq(requests.status, status === 'pending' ? 'done' : 'pending')
 				)
 			)

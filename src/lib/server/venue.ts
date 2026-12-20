@@ -17,6 +17,7 @@ export async function resolveEvent<Result>(db: BaseSQLiteDatabase<'async', Resul
 			code: events.code,
 			name: events.name,
 			status: events.status,
+			hideExplicit: events.hideExplicit,
 			requestsOpen: events.requestsOpen,
 			venueCode: events.venueCode,
 			venueName: events.venueName,

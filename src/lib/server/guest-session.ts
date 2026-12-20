@@ -13,5 +13,5 @@ export function guestSession(cookies: Pick<Cookies, 'get' | 'set'>, kiosk: boole
 }
 
 export function requestSession(cookies: Pick<Cookies, 'get'>, kiosk: boolean) {
-	return kiosk ? getId() : cookies.get(SESSION_KEY);
+	return kiosk ? `kiosk:${getId()}` : cookies.get(SESSION_KEY);
 }

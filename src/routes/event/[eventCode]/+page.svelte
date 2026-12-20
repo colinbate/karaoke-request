@@ -14,6 +14,7 @@
 	import { resolve } from '$app/paths';
 	import { onDestroy, onMount } from 'svelte';
 	import { Debounced, onClickOutside } from 'runed';
+	import { explicitLookup, explicitTracks } from '$lib/moderation';
 	import KioskPrompt from './kiosk-prompt.svelte';
 	import RandomPickerDialog from '$lib/comp/random-picker-dialog.svelte';
 	import type { RandomListItem, RandomPickerList } from '$lib/random-lists';
@@ -43,13 +44,26 @@
 	let waits = $state<Record<number, string>>();
 	let refreshWaits: (() => Promise<void>) | undefined;
 	let availabilityStale = $state(false);
+	const declined = $derived(data.requests.filter((r) => r.declined));
+	let dismissed = $state<number[]>([]);
+	const notice = $derived(declined.find((r) => !dismissed.includes(r.id)));
+	let songs: Song[] = $state.raw([]);
+	const hideExplicit = $derived(data.hideExplicit);
+	const blocked = $derived(hideExplicit ? explicitLookup(explicitTracks(songs)) : null);
+	const visibleSaved = $derived(
+		!blocked
+			? saved
+			: !songs.length
+				? []
+				: saved.filter((song) => !blocked?.(song.title, song.artist))
+	);
 	const savedKeys = $derived(new Set(saved.map((song) => songValue(song.title, song.artist))));
 	const viewingSaved = $derived(canSave && route.url.searchParams.get('playlist') === 'saved');
 	const playlist = $derived(
 		viewingSaved
 			? {
 					title: 'My saved songs',
-					songs: saved.map((song) => ({ ...song, id: songValue(song.title, song.artist) })),
+					songs: visibleSaved.map((song) => ({ ...song, id: songValue(song.title, song.artist) })),
 				}
 			: data.featuredLists.find(
 					(list) => String(list.id) === route.url.searchParams.get('playlist')
@@ -135,13 +149,16 @@
 		const currentCode = data.eventCode;
 		const active = data.isActive;
 		const url = resolve(`/event/${eventCode}/availability`);
+		const params = kiosk ? '?kiosk=1' : data.requests.length ? '?requests' : '';
 		const poller = createQueuePoller<{
 			eventCode: string;
 			active: boolean;
+			hideExplicit: boolean;
+			declinedCount: number;
 			requestsOpen: boolean;
 			waits?: Record<number, string>;
 		}>({
-			url: () => (requestsDialog?.open ? url + '?waits' : url),
+			url: () => url + (requestsDialog?.open ? '?requests&waits' : params),
 			intervalMs: 15000,
 			isActive: () => !document.hidden,
 			onData: (availability) => {
@@ -152,6 +169,14 @@
 					requestError = '';
 					void invalidateAll();
 					return;
+				}
+				if (
+					availability.hideExplicit !== hideExplicit ||
+					availability.declinedCount !== declined.length
+				) {
+					activePickerList = null;
+					kioskPrompt?.dismiss();
+					void invalidateAll();
 				}
 				if (availability.waits) waits = availability.waits;
 				setAvailability(availability.active && availability.requestsOpen);
@@ -216,8 +241,9 @@
 	let randomSongSource = $state<RandomSourceFormState | null>(null);
 	let artistRollSource = $state<RandomSourceFormState | null>(null);
 	let styles: string[] = $state.raw([]);
-	let songs: Song[] = $state.raw([]);
-	const searchSongs = $derived(createSongSearch(songs));
+	const searchSongs = $derived(
+		createSongSearch(hideExplicit ? songs.filter((song) => !song[S.EXPLICIT]) : songs)
+	);
 	let loading = $state(true);
 	// svelte-ignore non_reactive_update
 	let ffield: HTMLInputElement | undefined;
@@ -511,6 +537,17 @@
 		</header>
 
 		<div bind:clientHeight={noticeHeight} role="status" class="shrink-0">
+			{#if notice && !kiosk}
+				<div
+					class="flex items-center justify-between gap-3 bg-amber-950 px-4 py-2 text-sm text-amber-100"
+				>
+					<p>The host declined “{notice.title}” for this event. Please choose another song.</p>
+					<button
+						class="rounded px-2 py-1 underline"
+						onclick={() => (dismissed = [...dismissed, notice.id])}>Dismiss</button
+					>
+				</div>
+			{/if}
 			{#if kiosk && (sent || sending)}
 				<p class="bg-emerald-950 px-4 py-2 text-emerald-200">
 					{sending ? 'Sending request…' : 'Request sent to the host.'}
@@ -540,7 +577,7 @@
 		</div>
 
 		{#snippet requestButton(title: string, artist: string)}
-			{@const alreadyRequested = data.requests.some(
+			{@const alreadyRequested = data.requests.find(
 				(r) => r.title === title && r.artist === artist
 			)}
 			{#if !data.readonly}
@@ -560,7 +597,9 @@
 						<Bookmark class={['size-5', isSaved && 'fill-current']} />
 					</button>
 				{/if}
-				{#if alreadyRequested}
+				{#if alreadyRequested?.declined}
+					<span class="ml-2 text-sm text-amber-300">Declined</span>
+				{:else if alreadyRequested}
 					<span class="ml-2 shrink-0 rounded bg-gray-700 px-3 py-1 text-sm text-gray-400">
 						Requested
 					</span>
@@ -669,7 +708,7 @@
 										<Bookmark class="size-5 shrink-0 fill-current" />
 										<span class="flex-1 font-medium">My saved songs</span>
 										<span class="text-xs"
-											>{saved.length} {saved.length === 1 ? 'song' : 'songs'}</span
+											>{visibleSaved.length} {visibleSaved.length === 1 ? 'song' : 'songs'}</span
 										>
 										<ChevronRight class="size-4 shrink-0" />
 									</a>
@@ -842,7 +881,9 @@
 								<div class="text-sm text-gray-400">{request.artist}</div>
 								<div class="mt-1 text-xs text-gray-500">
 									Requested at {formatTime(request.createdAt)}
-									{#if waits}<span class="text-purple-300">
+									{#if request.declined}<span class="text-amber-300">
+											· Declined by host</span
+										>{:else if waits}<span class="text-purple-300">
 											· {waits[request.id] ?? 'Removed'}</span
 										>{/if}
 								</div>

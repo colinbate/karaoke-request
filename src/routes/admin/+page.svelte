@@ -90,6 +90,14 @@
 				/>
 				Start with guest requests paused
 			</label>
+			<label class="mt-3 flex items-center gap-2 text-sm text-gray-300">
+				<input
+					type="checkbox"
+					name="hideExplicit"
+					class="rounded border-gray-600 bg-gray-800 text-purple-600"
+				/>
+				Hide songs marked explicit
+			</label>
 		</form>
 
 		<!-- Events list -->
