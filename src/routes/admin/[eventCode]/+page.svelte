@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { explicitLookup, explicitTracks } from '#lib/moderation.ts';
 	import type { Assessment } from '#lib/server/suitability.ts';
+	import { findLyrics, lyricsSearchUrl, type Lyrics } from '#lib/lyrics.ts';
 	import HostDialog from './host-dialog.svelte';
 	import ConfirmAction from './confirm-action.svelte';
 	import { enhance, type SubmitFunction } from '$app/forms';
@@ -363,6 +364,24 @@
 	let assessment = $state<Assessment>();
 	let reviewError = $state('');
 	const assessments = new SvelteMap<string, Assessment>();
+	// Lyrics are only fetched when the host asks. 'none' means the lookup found no match.
+	let lyrics = $state<Lyrics | 'loading' | 'none' | 'failed'>();
+	const lyricsFound = new SvelteMap<string, Lyrics | 'none'>();
+
+	async function showLyrics() {
+		const selected = reviewing;
+		if (!selected) return;
+		const key = JSON.stringify([selected.title, selected.artist]);
+		lyrics = 'loading';
+		let found: Lyrics | 'none' | 'failed';
+		try {
+			found = (await findLyrics(selected.title, selected.artist)) ?? 'none';
+			lyricsFound.set(key, found);
+		} catch {
+			found = 'failed';
+		}
+		if (reviewing === selected) lyrics = found;
+	}
 
 	const reviewRequest: SubmitFunction<{ assessment: Assessment }, { error: string }> = ({
 		formData,
@@ -378,6 +397,7 @@
 		reviewing = { title: song.title, artist: song.artist };
 		const selected = reviewing;
 		assessment = assessments.get(key);
+		lyrics = lyricsFound.get(key);
 		reviewError = '';
 		reviewDialog.showModal();
 		if (assessment) {
@@ -736,6 +756,48 @@
 						Assessing audience and mood…
 					</p>
 				{/if}
+				<section class="space-y-3 border-t border-gray-800 pt-4 text-sm">
+					<div class="flex flex-wrap items-center gap-2">
+						{#if !lyrics || lyrics === 'failed'}
+							<button
+								type="button"
+								class="rounded bg-gray-800 px-3 py-1.5 font-medium hover:bg-gray-700"
+								onclick={showLyrics}
+							>
+								{lyrics ? 'Try lyrics again' : 'Show lyrics'}
+							</button>
+						{/if}
+						<!-- eslint-disable svelte/no-navigation-without-resolve -- external site -->
+						<a
+							href={lyricsSearchUrl(reviewing.title, reviewing.artist)}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="rounded px-3 py-1.5 text-purple-300 underline hover:text-purple-200"
+						>
+							Search the web (new tab)
+						</a>
+						<!-- eslint-enable svelte/no-navigation-without-resolve -->
+					</div>
+					{#if lyrics === 'loading'}
+						<p role="status" class="animate-pulse text-purple-200">Looking up lyrics…</p>
+					{:else if lyrics === 'none'}
+						<p role="status" class="text-amber-200">No lyrics found for this song.</p>
+					{:else if lyrics === 'failed'}
+						<p role="alert" class="text-amber-200">Could not reach the lyrics service.</p>
+					{:else if lyrics}
+						<div role="status" class="space-y-2">
+							<p class="text-xs text-gray-400">
+								Matched {lyrics.title}{lyrics.artist ? ` by ${lyrics.artist}` : ''} on LRCLIB. Crowd-sourced,
+								so check the version.
+							</p>
+							<p
+								class="rounded-lg bg-gray-900 p-3 leading-relaxed whitespace-pre-line text-gray-200"
+							>
+								{lyrics.text}
+							</p>
+						</div>
+					{/if}
+				</section>
 			</div>
 		{/if}
 	</HostDialog>

@@ -15,12 +15,26 @@ from the title or artist's reputation. If unfamiliar, ambiguous or version-depen
 for uncertain fields, say what needs checking, and do not invent details. No lyrics, links or citations.
 
 Assess two independent questions:
-1. Audience: All ages, Teens and up (mature but non-graphic themes), Adults only (strong or graphic content),
-or Unsure. In reason, explain the most relevant themes, their intensity and context in one or two short
-sentences. Consider language, sexual content, substance use, violence, self-harm and other sensitive topics.
-A catalog explicit flag warrants caution. Its absence is no guarantee.
-2. Mood: choose the best label for the musical energy and emotional tone. In fit, describe in one or two
-short sentences how it might land in an upbeat room, including contrast between sound and subject.
+1. Audience. In reason, state what the song is about and any sensitive content, its intensity and context,
+in one or two short plain sentences. Do not restate the title or artist or discuss how it will land.
+Consider language, sexual content, substance use, violence, self-harm and other sensitive topics.
+Count only content the song actually contains, not possible undertones.
+Then choose the strictest tier that the content you named reaches:
+- Adults only: explicit or graphic sexual content, heavy profanity or slurs, graphic violence, or
+celebrating hard drug use.
+- Teens and up: any sexual or suggestive content, including innuendo, seduction or desire as the subject,
+however tasteful, classic or non-graphic; drug use, or getting drunk as the point of the song; violence,
+killing, violent revenge or crime; self-harm or suicide; mild profanity.
+- All ages: none of the above. A parent would be comfortable with a young child singing every line.
+Romance without sexual content, heartbreak, grief, sadness and hardship belong here. So do mentions of
+bars or drinks, and alcohol used as a metaphor.
+- Unsure: you cannot place the song.
+Non-graphic does not mean All ages. If reason mentions anything from a stricter tier, audience must be
+that tier. When torn between two tiers, choose the stricter. A catalog explicit flag means at least
+Teens and up. Its absence is no guarantee.
+2. Mood: choose the best label for the musical energy and emotional tone of the recording, judged by how
+it sounds more than by its subject. In fit, describe in one or two short sentences how it might land in an
+upbeat room, including contrast between sound and subject.
 Distinguish an ordinary sad love song or gentle ballad from bleak or disturbing material.
 A slower tempo or sadness alone is not an age concern. Be respectful and leave the decision to the host.
 Return only the JSON object.`;
@@ -28,12 +42,13 @@ Return only the JSON object.`;
 const schema = {
 	type: 'object',
 	properties: {
-		audience: { type: 'string', enum: audiences },
+		// The reason comes first so the model describes the content before committing to a rating.
 		reason: { type: 'string' },
+		audience: { type: 'string', enum: audiences },
 		mood: { type: 'string', enum: moods },
 		fit: { type: 'string' },
 	},
-	required: ['audience', 'reason', 'mood', 'fit'],
+	required: ['reason', 'audience', 'mood', 'fit'],
 	additionalProperties: false,
 };
 
