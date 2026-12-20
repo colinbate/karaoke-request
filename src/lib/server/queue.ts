@@ -1,3 +1,4 @@
+import { requestUrl } from '$lib/server/venue';
 import { schedule, admissionClosed } from '$lib/schedule';
 import { singerRotation, singerKey } from '$lib/rotation';
 import type { ORM } from '$lib/server/db';
@@ -164,7 +165,7 @@ export async function getQueueData(db: ORM, eventCode: string, url: URL) {
 		done,
 		singers,
 		eventinfo: eventinfo[0],
-		requestUrl: new URL(`/event/${eventCode}`, url).toString(),
+		requestUrl: requestUrl(eventinfo[0], url),
 		randomLists: lists.map((list) => ({
 			...list,
 			active: linkedListIds.has(list.id),

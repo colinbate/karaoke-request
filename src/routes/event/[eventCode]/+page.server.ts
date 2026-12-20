@@ -1,3 +1,4 @@
+import { resolveEvent } from '$lib/server/venue';
 import { checkAdmission } from '$lib/server/admission';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail } from '@sveltejs/kit';
@@ -126,9 +127,12 @@ async function getRandomRequestSource(
 }
 
 export const load: PageServerLoad = async ({ locals, cookies, params }) => {
-	const eventCode = params.eventCode;
-	if (eventCode === 'browse') {
+	const linkCode = params.eventCode;
+	if (linkCode === 'browse') {
 		return {
+			eventCode: linkCode,
+			venueCode: null,
+			betweenEvents: false,
 			isActive: true,
 			eventName: 'Browse Song List',
 			requestsOpen: false,
@@ -138,16 +142,36 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 			readonly: true,
 		};
 	}
-	if (!CODE_REGEX.test(eventCode)) {
+	if (!CODE_REGEX.test(linkCode)) {
 		error(404, 'Event not found.');
 	}
+	const eventinfo = await resolveEvent(locals.db, linkCode);
+	if (!eventinfo) {
+		error(404, 'Event not found.');
+	}
+
+	const { code: eventCode, venueCode, venueName, status } = eventinfo;
+	if (venueName && status !== 'active') {
+		return {
+			eventCode,
+			venueCode,
+			betweenEvents: true,
+			isActive: false,
+			eventName: venueName,
+			requestsOpen: false,
+			requests: [],
+			randomLists: [],
+			featuredLists: [],
+			readonly: false,
+		};
+	}
+
 	let sessionId = cookies.get(SESSION_KEY);
 	if (!sessionId) {
 		sessionId = getId();
 		cookies.set(SESSION_KEY, sessionId, { path: '/' });
 	}
-	const [eventinfo, myrequests, featuredRows] = await locals.db.batch([
-		locals.db.select().from(events).where(eq(events.code, eventCode)),
+	const [myrequests, featuredRows] = await locals.db.batch([
 		locals.db
 			.select()
 			.from(requests)
@@ -184,10 +208,6 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 				asc(randomListEntries.id)
 			),
 	]);
-
-	if (!eventinfo || !eventinfo[0]) {
-		error(404, 'Event not found.');
-	}
 
 	const featuredLists: {
 		id: number;
@@ -243,9 +263,12 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 	}
 
 	return {
-		isActive: eventinfo[0].status === 'active',
-		requestsOpen: eventinfo[0].requestsOpen,
-		eventName: eventinfo[0].name,
+		eventCode,
+		venueCode,
+		betweenEvents: false,
+		isActive: status === 'active',
+		requestsOpen: eventinfo.requestsOpen,
+		eventName: eventinfo.name,
 		requests: myrequests,
 		randomLists: randomListsForEvent,
 		featuredLists,
@@ -255,11 +278,19 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 
 export const actions = {
 	default: async ({ request, locals, cookies, params }) => {
-		const eventCode = params.eventCode;
-		if (!CODE_REGEX.test(eventCode)) {
+		const linkCode = params.eventCode;
+		if (!CODE_REGEX.test(linkCode)) {
 			error(404, 'Event not found.');
 		}
 		const formData = await request.formData();
+		const current = await resolveEvent(locals.db, linkCode);
+		if (!current) error(404, 'Event not found.');
+		const eventCode = current.code;
+		// Never carry a request from a stale tab into a different night's queue.
+		if ((formData.get('eventCode') ?? linkCode) !== eventCode)
+			return fail(409, {
+				error: 'The event has changed. Please check the current event and try again.',
+			});
 		const sessionId = cookies.get(SESSION_KEY);
 		const name = (formData.get('name') as string)?.trim();
 		const song = (formData.get('song') as string)?.trim();

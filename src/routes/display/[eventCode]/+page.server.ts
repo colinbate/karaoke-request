@@ -1,3 +1,4 @@
+import { requestUrl } from '$lib/server/venue';
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { events } from '$lib/server/db/schema';
@@ -19,6 +20,6 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		eventCode,
 		eventName: eventinfo.name,
 		displayColors: eventinfo.displayColors,
-		requestUrl: new URL(`/event/${eventCode}`, url).toString(),
+		requestUrl: requestUrl(eventinfo, url),
 	};
 };

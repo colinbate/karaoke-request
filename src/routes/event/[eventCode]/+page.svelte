@@ -26,6 +26,7 @@
 	let { data, form }: PageProps = $props();
 
 	const eventCode = $derived(route.params.eventCode!);
+	const storageKey = $derived(savedSongsKey(data.venueCode ?? eventCode));
 	let requestsOpen = $derived(data.requestsOpen);
 	let saved = $state.raw<SavedSong[]>([]);
 	let temporary = $state(false);
@@ -52,7 +53,7 @@
 	function toggleSaved(title: string, artist: string) {
 		saved = toggleSong(saved, title, artist);
 		try {
-			localStorage.setItem(savedSongsKey(eventCode), JSON.stringify(saved));
+			localStorage.setItem(storageKey, JSON.stringify(saved));
 			temporary = false;
 		} catch {
 			temporary = true;
@@ -69,7 +70,8 @@
 		}
 	}
 
-	const submitRequest: SubmitFunction = ({ cancel }) => {
+	const submitRequest: SubmitFunction = ({ cancel, formData }) => {
+		formData.set('eventCode', data.eventCode);
 		if (!requestsOpen || !requireName()) {
 			cancel();
 			return;
@@ -95,9 +97,12 @@
 	};
 
 	$effect(() => {
-		if (data.readonly || !data.isActive) return;
+		if (data.readonly || (!data.isActive && !data.betweenEvents)) return;
+		const currentCode = data.eventCode;
+		const active = data.isActive;
 		const url = resolve(`/event/${eventCode}/availability`);
 		const poller = createQueuePoller<{
+			eventCode: string;
 			active: boolean;
 			requestsOpen: boolean;
 			waits?: Record<number, string>;
@@ -106,9 +111,16 @@
 			intervalMs: 15000,
 			isActive: () => !document.hidden,
 			onData: (availability) => {
+				if (availability.eventCode !== currentCode || availability.active !== active) {
+					setAvailability(false);
+					requestsDialog?.close();
+					artistRollSource = null;
+					requestError = '';
+					void invalidateAll();
+					return;
+				}
 				if (availability.waits) waits = availability.waits;
 				setAvailability(availability.active && availability.requestsOpen);
-				if (!availability.active) void invalidateAll();
 			},
 			onStale: (stale) => (availabilityStale = stale),
 		});
@@ -127,7 +139,7 @@
 
 	// Keep in-memory saves across playlist navigation even when storage is disabled.
 	$effect(() => {
-		const key = savedSongsKey(eventCode);
+		const key = storageKey;
 		if (eventCode === 'browse') return;
 		function syncSaved(event: StorageEvent) {
 			if (event.key === key || event.key === null) saved = readSavedSongs(event.newValue);
@@ -343,9 +355,12 @@
 	<title>{playlist ? playlist.title + ' · ' : ''}{data.eventName}</title>
 </svelte:head>
 <div
-	class={['mx-auto flex h-dvh max-w-5xl flex-col', !data.isActive && 'items-center justify-center']}
+	class={[
+		'mx-auto flex h-dvh max-w-5xl flex-col',
+		!data.isActive && !data.betweenEvents && 'items-center justify-center',
+	]}
 >
-	{#if !data.isActive}
+	{#if !data.isActive && !data.betweenEvents}
 		<div
 			class="flex flex-col gap-6 rounded-2xl border border-purple-600 p-6 text-center shadow-md shadow-purple-400"
 		>
@@ -452,7 +467,7 @@
 				</p>{/if}
 			{#if !data.readonly && !requestsOpen}
 				<p class="bg-amber-950/60 px-4 py-2 text-sm text-amber-200">
-					<strong>Requests paused.</strong>
+					<strong>{data.betweenEvents ? 'No event is live right now.' : 'Requests paused.'}</strong>
 					{rejected ? 'Your request wasn’t sent. ' : ''}You can still browse and save songs.
 				</p>
 			{/if}
@@ -517,7 +532,8 @@
 					</h2>
 					{#if viewingSaved}
 						<p class="mt-1 text-sm text-gray-400">
-							Saved in this browser for this event. Only songs you request go to the host.
+							Saved in this browser for this {data.venueCode ? 'venue' : 'event'}. Only songs you
+							request go to the host.
 						</p>
 					{/if}
 				</div>

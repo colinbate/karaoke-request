@@ -1,10 +1,14 @@
 import type { PageServerLoad } from './$types';
 import { events } from '$lib/server/db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const activeEvents = await locals.db
-		.select({ id: events.id, code: events.code, name: events.name })
+		.select({
+			id: events.id,
+			code: sql<string>`coalesce(${events.venueCode}, ${events.code})`,
+			name: events.name,
+		})
 		.from(events)
 		.where(eq(events.status, 'active'))
 		.all();

@@ -1,25 +1,44 @@
-import { primaryKey, sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
+import {
+	check,
+	primaryKey,
+	uniqueIndex,
+	type AnySQLiteColumn,
+	sqliteTable,
+	text,
+	integer,
+} from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 import type { DisplayColors } from '$lib/display';
 import type { EventStatus } from '$lib/statuses';
 
-export const events = sqliteTable('events', {
-	id: integer('id').primaryKey(),
-	code: text('code').notNull().unique(),
-	name: text('name').notNull(),
-	requestsOpen: integer('requests_open', { mode: 'boolean' }).notNull().default(true),
-	rotationLimit: integer('rotation_limit').default(90),
-	newcomerCutoff: text('newcomer_cutoff'),
-	musicUrl: text('music_url'),
-	displayColors: text('display_colors', { mode: 'json' }).$type<DisplayColors>(),
-	status: text('status').notNull().default('upcoming').$type<EventStatus>(),
-	eventDate: text('event_date')
-		.notNull()
-		.default(sql`(date('now')`),
-	createdAt: text('created_at')
-		.notNull()
-		.default(sql`(strftime('%FT%H:%M:%fZ', 'now'))`),
-});
+export const events = sqliteTable(
+	'events',
+	{
+		id: integer('id').primaryKey(),
+		code: text('code').notNull().unique(),
+		name: text('name').notNull(),
+		venueCode: text('venue_code').references((): AnySQLiteColumn => events.code),
+		venueName: text('venue_name'),
+		requestsOpen: integer('requests_open', { mode: 'boolean' }).notNull().default(true),
+		rotationLimit: integer('rotation_limit').default(90),
+		newcomerCutoff: text('newcomer_cutoff'),
+		musicUrl: text('music_url'),
+		displayColors: text('display_colors', { mode: 'json' }).$type<DisplayColors>(),
+		status: text('status').notNull().default('upcoming').$type<EventStatus>(),
+		eventDate: text('event_date')
+			.notNull()
+			.default(sql`(date('now')`),
+		createdAt: text('created_at')
+			.notNull()
+			.default(sql`(strftime('%FT%H:%M:%fZ', 'now'))`),
+	},
+	(table) => [
+		check('venue_owner', sql`${table.venueName} IS NULL OR ${table.venueCode} IS ${table.code}`),
+		uniqueIndex('active_event_per_venue')
+			.on(table.venueCode)
+			.where(sql`${table.status} = 'active'`),
+	]
+);
 
 export const eventSingers = sqliteTable(
 	'event_singers',
