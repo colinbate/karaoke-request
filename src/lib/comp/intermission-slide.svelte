@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition';
 	import { onMount } from 'svelte';
-	import { intermissionImage } from '$lib/intermission';
+	import { intermissionImage } from '#lib/intermission.ts';
 
 	let { eventCode }: { eventCode: string } = $props();
 	let src = $state<string>();

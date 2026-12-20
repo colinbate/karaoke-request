@@ -30,3 +30,6 @@ vite.config.ts.timestamp-*
 
 private/
 pnpm-workspace.yaml
+
+# Cloudflare build output, generated types and local state
+.cloudflare

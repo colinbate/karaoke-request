@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { ImagePlus, X } from '@lucide/svelte';
-	import { intermissionImage } from '$lib/intermission';
-	import IntermissionSlide from '$lib/comp/intermission-slide.svelte';
-	import { defaultDisplayColors, displayBackground, type DisplayColors } from '$lib/display';
+	import { intermissionImage } from '#lib/intermission.ts';
+	import IntermissionSlide from '#lib/comp/intermission-slide.svelte';
+	import { defaultDisplayColors, displayBackground, type DisplayColors } from '#lib/display.ts';
 	let {
 		eventCode,
 		colors,
@@ -42,8 +42,10 @@
 		visible = true;
 		error = '';
 		dialog.showModal();
-	}}><ImagePlus class="size-5" /></button
+	}}
 >
+	<ImagePlus class="size-5" />
+</button>
 <dialog
 	bind:this={dialog}
 	onclose={() => (visible = false)}
@@ -56,8 +58,10 @@
 			type="button"
 			aria-label="Close"
 			class="rounded p-2 hover:bg-gray-800"
-			onclick={() => dialog.close()}><X class="size-5" /></button
+			onclick={() => dialog.close()}
 		>
+			<X class="size-5" />
+		</button>
 	</div>
 	<div
 		class="my-4 aspect-video overflow-hidden rounded-lg"
@@ -88,6 +92,8 @@
 		type="button"
 		disabled={saving}
 		class="mt-4 rounded bg-gray-800 px-3 py-2 text-sm hover:bg-gray-700"
-		onclick={() => save(null)}>Restore default slide</button
+		onclick={() => save(null)}
 	>
+		Restore default slide
+	</button>
 </dialog>

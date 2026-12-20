@@ -33,7 +33,9 @@
 			class={[
 				'rounded px-4 py-2 text-white',
 				destructive ? 'bg-red-700 hover:bg-red-600' : 'bg-purple-700 hover:bg-purple-600',
-			]}>{action}</button
+			]}
 		>
+			{action}
+		</button>
 	</form>
 </dialog>

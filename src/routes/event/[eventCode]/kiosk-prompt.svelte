@@ -60,14 +60,15 @@
 			Use the same name each time so the host can keep your songs together.
 		</p>
 		<div class="mt-6 flex justify-end gap-3">
-			<button type="button" onclick={() => dismiss()} class="rounded-lg bg-gray-700 px-4 py-3"
-				>Cancel</button
-			>
+			<button type="button" onclick={() => dismiss()} class="rounded-lg bg-gray-700 px-4 py-3">
+				Cancel
+			</button>
 			<button
 				type="submit"
 				class="rounded-lg bg-purple-600 px-4 py-3 font-semibold hover:bg-purple-500"
-				>Send request</button
 			>
+				Send request
+			</button>
 		</div>
 	</form>
 </dialog>

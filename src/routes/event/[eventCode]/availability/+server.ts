@@ -1,9 +1,9 @@
 import { and, eq, count } from 'drizzle-orm';
-import { requests } from '$lib/server/db/schema';
-import { resolveEvent } from '$lib/server/venue';
-import { error, json } from '@sveltejs/kit';
-import { getSchedule } from '$lib/server/queue';
-import { CODE_REGEX, SESSION_KEY } from '$lib/types';
+import { requests } from '#lib/server/db/schema.ts';
+import { resolveEvent } from '#lib/server/venue.ts';
+import { error } from '@sveltejs/kit';
+import { getSchedule } from '#lib/server/queue.ts';
+import { CODE_REGEX, SESSION_KEY } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals, params, cookies, url }) => {
@@ -35,7 +35,7 @@ export const GET: RequestHandler = async ({ locals, params, cookies, url }) => {
 			if (song.sessionId === session) waits[song.id] = 'Deferred · Check with the host';
 		for (const song of done) if (song.sessionId === session) waits[song.id] = 'Completed';
 	}
-	return json(
+	return Response.json(
 		{
 			eventCode,
 			declinedCount,

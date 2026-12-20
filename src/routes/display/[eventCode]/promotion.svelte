@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition';
-	import type { DisplayUpNext } from '$lib/display';
+	import type { DisplayUpNext } from '#lib/display.ts';
 	let {
 		eventName,
 		qrCode,

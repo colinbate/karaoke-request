@@ -8,8 +8,8 @@ import {
 	integer,
 } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
-import type { DisplayColors } from '$lib/display';
-import type { EventStatus } from '$lib/statuses';
+import type { DisplayColors } from '#lib/display.ts';
+import type { EventStatus } from '#lib/statuses.ts';
 
 export const events = sqliteTable(
 	'events',

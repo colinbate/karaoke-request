@@ -37,8 +37,10 @@
 					type="button"
 					aria-label={`Close ${title}`}
 					class="rounded p-1.5 hover:bg-gray-800"
-					onclick={close}><X class="size-5" /></button
+					onclick={close}
 				>
+					<X class="size-5" />
+				</button>
 			</div>
 			{@render header?.()}
 		</div>

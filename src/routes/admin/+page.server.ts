@@ -1,10 +1,10 @@
 import type { PageServerLoad, Actions } from './$types';
 import { fail } from '@sveltejs/kit';
-import { events, requests } from '$lib/server/db/schema';
-import { CODE_REGEX } from '$lib/types';
+import { events, requests } from '#lib/server/db/schema.ts';
+import { CODE_REGEX } from '#lib/types.ts';
 import { eq, desc, sql, and, isNull } from 'drizzle-orm';
-import { randomid } from '$lib/random';
-import { isEventStatus } from '$lib/statuses';
+import { randomid } from '#lib/random.ts';
+import { isEventStatus } from '#lib/statuses.ts';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const doneCount = sql<number>`

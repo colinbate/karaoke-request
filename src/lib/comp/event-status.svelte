@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { KaraokeEvent } from '$lib/server/db/schema';
-	import { EVENT_STATUS_COLORS } from '$lib/statuses';
+	import type { KaraokeEvent } from '#lib/server/db/schema.ts';
+	import { EVENT_STATUS_COLORS } from '#lib/statuses.ts';
 
 	let { event }: { event: Pick<KaraokeEvent, 'status'> } = $props();
 </script>

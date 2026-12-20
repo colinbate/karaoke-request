@@ -1,8 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { events, eventSingers, requests, manualPerformances } from './db/schema';
 import type { ORM } from './db';
-import { singerKey } from '$lib/rotation';
-import { admissionClosed, slotKey } from '$lib/schedule';
+import { singerKey } from '#lib/rotation.ts';
+import { admissionClosed, slotKey } from '#lib/schedule.ts';
 
 // Reserve a place for deferred singers. A second song never uses another
 // singer slot. Host-entered requests remain an explicit override.

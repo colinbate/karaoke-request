@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { events } from '$lib/server/db/schema';
+import { events } from '#lib/server/db/schema.ts';
 import { eq, sql } from 'drizzle-orm';
 
 export const load: PageServerLoad = async ({ locals }) => {

@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { onMount, tick } from 'svelte';
-	import type { SubmitFunction } from '@sveltejs/kit';
+
 	import { Music, Pause, Play, Settings2, RotateCcw, Volume2, VolumeX, X } from '@lucide/svelte';
-	import { youtubeVideo } from '$lib/youtube';
+
+	import { youtubeVideo } from '#lib/youtube.ts';
 	import {
 		fadeVolume,
 		playerErrorMessage,
@@ -12,7 +13,7 @@
 		shouldResume,
 		retryResumeAt,
 		type MusicPlayer,
-	} from '$lib/youtube-player';
+	} from '#lib/youtube-player.ts';
 
 	let {
 		eventCode,
@@ -274,8 +275,8 @@
 			<p class="text-sm text-gray-400">
 				Play music between singers from this queue. The video stays off the audience display.
 			</p>
-			<label class="block text-sm"
-				>YouTube video link
+			<label class="block text-sm">
+				YouTube video link
 				<input
 					type="url"
 					name="musicUrl"
@@ -292,11 +293,13 @@
 				<button
 					type="button"
 					class="rounded px-3 py-2 hover:bg-gray-800"
-					onclick={() => settings.close()}>Cancel</button
+					onclick={() => settings.close()}
 				>
-				<button class="rounded bg-purple-700 px-4 py-2 font-medium hover:bg-purple-600"
-					>{saving ? 'Saving…' : 'Save'}</button
-				>
+					Cancel
+				</button>
+				<button class="rounded bg-purple-700 px-4 py-2 font-medium hover:bg-purple-600">
+					{saving ? 'Saving…' : 'Save'}
+				</button>
 			</div>
 		</fieldset>
 	</form>
@@ -352,9 +355,9 @@
 					<RotateCcw class="size-4" /> Play from beginning
 				</button>
 			</div>
-			<button aria-label="Close" class="rounded p-2 hover:bg-gray-800" onclick={() => hide()}
-				><X class="size-4" /></button
-			>
+			<button aria-label="Close" class="rounded p-2 hover:bg-gray-800" onclick={() => hide()}>
+				<X class="size-4" />
+			</button>
 		{:else if open}
 			<button
 				class="flex shrink-0 items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
@@ -369,8 +372,10 @@
 					aria-label="Reset playback position"
 					title="Reset playback position"
 					class="rounded p-2 hover:bg-gray-800"
-					onclick={() => remember(0)}><RotateCcw class="size-4" /></button
+					onclick={() => remember(0)}
 				>
+					<RotateCcw class="size-4" />
+				</button>
 			{/if}
 			<button
 				class="flex shrink-0 items-center gap-2 rounded bg-purple-700 px-3 py-2 font-medium hover:bg-purple-600"
@@ -378,10 +383,10 @@
 			>
 				<Play class="size-4" />
 				{#if position}
-					<span
-						><span class="@max-[26rem]:sr-only">Resume</span>
-						{Math.floor(position / 60)}:{String(position % 60).padStart(2, '0')}</span
-					>
+					<span>
+						<span class="@max-[26rem]:sr-only">Resume</span>
+						{Math.floor(position / 60)}:{String(position % 60).padStart(2, '0')}
+					</span>
 				{:else}
 					Play
 				{/if}
@@ -390,12 +395,14 @@
 				class="rounded p-2 hover:bg-gray-800"
 				aria-label="Change background music"
 				title="Change background music"
-				onclick={configure}><Settings2 class="size-5" /></button
+				onclick={configure}
 			>
+				<Settings2 class="size-5" />
+			</button>
 		{:else}
-			<button class="flex-1 py-1 text-left text-gray-300 hover:text-white" onclick={configure}
-				>Set background music</button
-			>
+			<button class="flex-1 py-1 text-left text-gray-300 hover:text-white" onclick={configure}>
+				Set background music
+			</button>
 		{/if}
 	</div>
 	{#if open}

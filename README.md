@@ -8,13 +8,13 @@ A simple app to manage karaoke song requests. Designed to be deployed to Cloudfl
 
 Protect `/admin` and `/admin/*` on each hostname with Cloudflare Access. The app has no built-in host login, and hosts can trigger billable AI requests.
 
-Set `AI_GATEWAY_ID` in `wrangler.toml` to the gateway you want to use. It defaults to `default`. To spend prepaid gateway credits, select Unified billing for Workers AI on that gateway. See [Cloudflare's binding guide](https://developers.cloudflare.com/ai-gateway/usage/worker-binding-methods/).
+Set `AI_GATEWAY_ID` in `cloudflare.config.ts` to the gateway you want to use. It defaults to `default`. To spend prepaid gateway credits, select Unified billing for Workers AI on that gateway. See [Cloudflare's binding guide](https://developers.cloudflare.com/ai-gateway/usage/worker-binding-methods/).
 
 In Event settings, enable **Suitability and decline**. Only a host clicking the search icon triggers an assessment. The server reads the queued song and sends its title, artist and explicit flag to Llama 3.3 70B via the Workers AI binding. The host page reuses successful assessments while open and requests a one-day gateway cache. The assessment relies on model knowledge, so check unfamiliar songs and alternate versions yourself. Declining a request is a separate host decision.
 
 ### Local AI testing
 
-`pnpm dev` uses local D1 without starting a Cloudflare preview session. The suitability dialog explains when live AI is off. To test real assessments, use `KARAOKE_REMOTE_AI=1 pnpm dev` in a shell authenticated with Wrangler. This requires a working Cloudflare remote preview session and may incur inference charges. This setting only affects local emulation.
+`pnpm dev` uses local D1 and connects to Cloudflare for Workers AI, so sign in first with `pnpm exec cf auth login`. Assessments you trigger locally are real and may incur inference charges.
 
 ## Developing
 
@@ -36,4 +36,13 @@ To create a production version of your app:
 pnpm run build
 ```
 
-You can preview the production build with `pnpm run preview`.
+You can preview the production build with `pnpm run preview`, which runs the built Worker in Cloudflare's local runtime.
+
+## Cloudflare
+
+The Worker is configured in `cloudflare.config.ts` and managed with the `cf` CLI rather than Wrangler. Sign in once with `pnpm exec cf auth login`.
+
+- `pnpm run db:migrate` applies D1 migrations to the local database in `.cloudflare/state`.
+- `pnpm run db:migrate:prod` applies them to the production database.
+- `pnpm run deploy` builds and deploys.
+- `pnpm run cf-typegen` regenerates binding types after changing `cloudflare.config.ts`.

@@ -1,8 +1,8 @@
-import { requestUrl } from '$lib/server/venue';
+import { requestUrl } from '#lib/server/venue.ts';
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { events } from '$lib/server/db/schema';
-import { CODE_REGEX } from '$lib/types';
+import { events } from '#lib/server/db/schema.ts';
+import { CODE_REGEX } from '#lib/types.ts';
 import { eq } from 'drizzle-orm';
 
 export const load: PageServerLoad = async ({ locals, params, url }) => {

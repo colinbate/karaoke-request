@@ -1,6 +1,6 @@
-import { isExplicit } from '$lib/server/moderation';
-import { resolveEvent } from '$lib/server/venue';
-import { checkAdmission } from '$lib/server/admission';
+import { isExplicit } from '#lib/server/moderation.ts';
+import { resolveEvent } from '#lib/server/venue.ts';
+import { checkAdmission } from '#lib/server/admission.ts';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail } from '@sveltejs/kit';
 import {
@@ -10,11 +10,11 @@ import {
 	randomListEntries,
 	randomLists,
 	requests,
-} from '$lib/server/db/schema';
+} from '#lib/server/db/schema.ts';
 import { eq, ne, or, and, desc, asc, sql } from 'drizzle-orm';
-import { CODE_REGEX } from '$lib/types';
-import { guestSession, requestSession } from '$lib/server/guest-session';
-import { parseSongValue, songValue, type RandomPickerList } from '$lib/random-lists';
+import { CODE_REGEX } from '#lib/types.ts';
+import { guestSession, requestSession } from '#lib/server/guest-session.ts';
+import { parseSongValue, songValue, type RandomPickerList } from '#lib/random-lists.ts';
 
 type RandomRequestSource = {
 	fromRandomList: 0 | 1;

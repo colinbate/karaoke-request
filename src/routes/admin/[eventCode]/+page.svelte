@@ -1,21 +1,20 @@
 <script lang="ts">
-	import { explicitLookup, explicitTracks } from '$lib/moderation';
-	import type { Assessment } from '$lib/server/suitability';
+	import { explicitLookup, explicitTracks } from '#lib/moderation.ts';
+	import type { Assessment } from '#lib/server/suitability.ts';
 	import HostDialog from './host-dialog.svelte';
 	import ConfirmAction from './confirm-action.svelte';
-	import { enhance } from '$app/forms';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { onMount, tick } from 'svelte';
-	import type { SubmitFunction } from '@sveltejs/kit';
 	import type { PageData, PageProps } from './$types';
-	import { guestArrivals } from '$lib/request-alerts';
-	import { singerKey } from '$lib/rotation';
-	import { createQueuePoller } from '$lib/queue-poller';
-	import EventStatus from '$lib/comp/event-status.svelte';
-	import { createSongSearch } from '$lib/song-search';
-	import { S, type Song } from '$lib/types';
-	import { randomListBadgeLabel, type RandomListItem } from '$lib/random-lists';
+	import { guestArrivals } from '#lib/request-alerts.ts';
+	import { singerKey } from '#lib/rotation.ts';
+	import { createQueuePoller } from '#lib/queue-poller.ts';
+	import EventStatus from '#lib/comp/event-status.svelte';
+	import { createSongSearch } from '#lib/song-search.ts';
+	import { S, type Song } from '#lib/types.ts';
+	import { randomListBadgeLabel, type RandomListItem } from '#lib/random-lists.ts';
 	import {
 		DISPLAY_CHANNEL_NAME,
 		toggleSlide,
@@ -29,7 +28,7 @@
 		type DisplayPatch,
 		type DisplayState,
 		type DisplayUpNext,
-	} from '$lib/display';
+	} from '#lib/display.ts';
 	import RotationLimits from './rotation-limits.svelte';
 	import SingerRotation from './singer-rotation.svelte';
 	import PendingQueue from './pending-queue.svelte';
@@ -101,6 +100,7 @@
 			const req = [...data.pending, ...data.deferred].find(
 				(row) => row.id === Number(formData.get('id'))
 			);
+
 			if (
 				!req ||
 				!(await (declining ? declineConfirmation : confirmation).ask(
@@ -127,11 +127,13 @@
 				await queuePoller?.refresh();
 				return;
 			}
+
 			if (result.type === 'failure' || (result.type === 'success' && result.data?.error)) {
 				actionError =
 					typeof result.data?.error === 'string'
 						? result.data.error
 						: 'Could not save that change.';
+
 				return;
 			}
 			await update({ invalidateAll: false, reset: false });
@@ -244,7 +246,7 @@
 
 		channel = new BroadcastChannel(DISPLAY_CHANNEL_NAME);
 		queuePoller = createQueuePoller<PageData>({
-			url: () => resolve(`/admin/${data.eventinfo.code}/queue`),
+			url: () => resolve(`admin/${data.eventinfo.code}/queue`),
 			onData: (next) => {
 				if (next.eventinfo.code !== data.eventinfo.code) return;
 				unread = guestArrivals(data, next, unread, next.eventinfo.code);
@@ -562,9 +564,9 @@
 
 {#snippet explicitBadge(title: string, artist: string)}
 	{#if isExplicit(title, artist)}
-		<span class="rounded bg-amber-950 px-1.5 py-0.5 text-xs font-medium text-amber-300"
-			>Explicit</span
-		>
+		<span class="rounded bg-amber-950 px-1.5 py-0.5 text-xs font-medium text-amber-300">
+			Explicit
+		</span>
 	{/if}
 {/snippet}
 
@@ -612,24 +614,22 @@
 			aria-label={`Remove ${req.title || 'turn'}${req.name ? ' for ' + req.name : ''} without counting it`}
 			title="Remove without counting"
 			class="grid size-8 place-items-center rounded text-gray-400 hover:bg-red-950 hover:text-red-300"
-			><Trash2 class="size-4" /></button
 		>
+			<Trash2 class="size-4" />
+		</button>
 	</form>
 {/snippet}
 
 <svelte:window ononline={resumeQueue} />
 <svelte:document onvisibilitychange={resumeQueue} />
-
-<svelte:head>
-	<title>{data.eventinfo.name} - KJ Queue</title>
-</svelte:head>
+<svelte:head><title>{data.eventinfo.name} - KJ Queue</title></svelte:head>
 
 <div class="mx-auto flex h-dvh max-w-2xl flex-col overflow-hidden lg:max-w-6xl">
 	<header class="shrink-0 border-b border-gray-800 px-4 py-3">
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div class="min-w-0 flex-1 basis-40">
 				<div class="flex items-center gap-3">
-					<a href={resolve('/admin')} aria-label="Back to admin">&larr;</a>
+					<a href={resolve('admin')} aria-label="Back to admin">&larr;</a>
 					<h1 class="truncate text-lg font-semibold">{data.eventinfo.name}</h1>
 					<EventStatus event={data.eventinfo} />
 				</div>
@@ -711,17 +711,19 @@
 										assessment.audience === 'All ages'
 											? 'bg-emerald-950 text-emerald-200'
 											: 'bg-amber-950 text-amber-200',
-									]}>{assessment.audience}</span
+									]}
 								>
+									{assessment.audience}
+								</span>
 							</h3>
 							<p class="leading-relaxed text-gray-200">{assessment.reason}</p>
 						</section>
 						<section class="space-y-2 rounded-lg bg-gray-900 p-3">
 							<h3 class="flex items-center justify-between gap-2 font-semibold">
 								Mood
-								<span class="rounded bg-purple-950 px-2 py-1 text-purple-200"
-									>{assessment.mood}</span
-								>
+								<span class="rounded bg-purple-950 px-2 py-1 text-purple-200">
+									{assessment.mood}
+								</span>
 							</h3>
 							<p class="leading-relaxed text-gray-200">{assessment.fit}</p>
 						</section>
@@ -821,7 +823,7 @@
 					{activeListCount} active · {data.randomLists.filter((list) => list.featured).length} featured
 				</div>
 				<a
-					href={resolve('/admin/lists')}
+					href={resolve('admin/lists')}
 					class="shrink-0 rounded bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
 				>
 					Manage lists
@@ -923,8 +925,8 @@
 				></div>
 				<div class="grid grid-cols-3 gap-3">
 					{#each ['Top left', 'Top right', 'Bottom'] as label, i (label)}
-						<label class="text-sm text-gray-300"
-							>{label}
+						<label class="text-sm text-gray-300">
+							{label}
 							<input
 								type="color"
 								name="color"
@@ -938,25 +940,32 @@
 					<button
 						type="button"
 						class="rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
-						onclick={() => (draftColors = [...defaultDisplayColors])}>Restore defaults</button
+						onclick={() => (draftColors = [...defaultDisplayColors])}
 					>
+						Restore defaults
+					</button>
 					<button
 						type="button"
 						class="rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
-						onclick={() => (draftColors = ['#ff243c', '#00cd68', '#ffca43'])}>Christmas</button
+						onclick={() => (draftColors = ['#ff243c', '#00cd68', '#ffca43'])}
 					>
+						Christmas
+					</button>
 				</div>
 				{#if colorError}<p role="alert" class="text-sm text-red-300">{colorError}</p>{/if}
 				<div class="flex justify-end gap-2 border-t border-gray-800 pt-4">
 					<button
 						type="button"
 						class="rounded px-3 py-2 hover:bg-gray-800"
-						onclick={() => colorDialog.close()}>Cancel</button
+						onclick={() => colorDialog.close()}
 					>
+						Cancel
+					</button>
 					<button
 						class="rounded bg-purple-700 px-4 py-2 font-medium hover:bg-purple-600 disabled:opacity-60"
-						>{savingColors ? 'Saving…' : 'Save colors'}</button
 					>
+						{savingColors ? 'Saving…' : 'Save colors'}
+					</button>
 				</div>
 			</fieldset>
 		</form>
@@ -981,8 +990,9 @@
 						aria-label="Display highlight colors"
 						title="Display highlight colors"
 						class="grid place-items-center rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
-						><Palette class="size-5" /></button
 					>
+						<Palette class="size-5" />
+					</button>
 					<button
 						type="button"
 						onclick={toggleQr}
@@ -1019,7 +1029,7 @@
 						<RefreshCw class="size-5" />
 					</button>
 					<a
-						href={resolve(`/display/${data.eventinfo.code}`)}
+						href={resolve(`display/${data.eventinfo.code}`)}
 						target="_blank"
 						rel="noreferrer"
 						aria-label="Open"
@@ -1131,8 +1141,9 @@
 						type="button"
 						onclick={clearUpNext}
 						class="rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700"
-						>Clear</button
 					>
+						Clear
+					</button>
 				{:else}
 					<span class="text-sm text-gray-500">Nothing set</span>
 				{/if}
@@ -1147,8 +1158,10 @@
 						type="button"
 						class="rounded bg-gray-800 px-2 py-2 text-sm lg:hidden"
 						aria-expanded={displayOpen}
-						onclick={() => (displayOpen = !displayOpen)}>Display</button
+						onclick={() => (displayOpen = !displayOpen)}
 					>
+						Display
+					</button>
 					<button
 						type="button"
 						onclick={() => openTurn()}
@@ -1175,17 +1188,19 @@
 							class="min-w-0 flex-1 text-left hover:underline"
 							onclick={() => reviewArrival(first.id)}
 						>
-							<span class="font-semibold"
-								>{arrivals.length} new guest {arrivals.length === 1 ? 'request' : 'requests'}</span
-							>{#if soon.length}
+							<span class="font-semibold">
+								{arrivals.length} new guest {arrivals.length === 1 ? 'request' : 'requests'}
+							</span>{#if soon.length}
 								· {soon.length} in the next 3{/if}
 							<span class="block truncate">{first.name} · {first.title} →</span>
 						</button>
 						<button
 							type="button"
 							onclick={() => (unread = [])}
-							class="rounded px-2 py-2 text-xs hover:bg-white/10">Mark all seen</button
+							class="rounded px-2 py-2 text-xs hover:bg-white/10"
 						>
+							Mark all seen
+						</button>
 					</div>
 				{/if}
 			</div>
@@ -1203,8 +1218,10 @@
 						type="button"
 						aria-label="Close"
 						onclick={() => turnDialog.close()}
-						class="rounded p-2 hover:bg-gray-800"><X class="size-5" /></button
+						class="rounded p-2 hover:bg-gray-800"
 					>
+						<X class="size-5" />
+					</button>
 				</div>
 				<form method="POST" action="?/manualRequest" use:enhance={saveTurn} class="space-y-3">
 					{#if editing}
@@ -1381,8 +1398,9 @@
 							type="submit"
 							disabled={!canAddManualRequest || savingTurn}
 							class="flex-1 rounded bg-purple-700 px-3 py-2 text-sm font-medium hover:bg-purple-600 disabled:opacity-45"
-							>{editing ? 'Save' : 'Add to queue'}</button
 						>
+							{editing ? 'Save' : 'Add to queue'}
+						</button>
 						{#if !editing || !editing.name}
 							<button
 								type="submit"
@@ -1390,8 +1408,9 @@
 								value={editing ? 'complete' : 'first'}
 								disabled={!canAddManualRequest || savingTurn}
 								class="flex-1 rounded bg-emerald-800 px-3 py-2 text-sm font-medium hover:bg-emerald-700 disabled:opacity-45"
-								>{editing ? 'Assign & finish' : 'Singing now'}</button
 							>
+								{editing ? 'Assign & finish' : 'Singing now'}
+							</button>
 						{/if}
 					</div>
 					{#if !editing}<p class="text-xs text-gray-400">
@@ -1400,7 +1419,7 @@
 				</form>
 			</dialog>
 			<div
-				class="min-h-0 flex-1 overflow-y-auto pt-1 pr-1.5 pb-4 pl-4 [scrollbar-color:oklch(49.6%_0.265_301.924/0.3)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+				class="min-h-0 flex-1 [scrollbar-width:thin] [scrollbar-color:oklch(49.6%_0.265_301.924/0.3)_transparent] [scrollbar-gutter:stable] overflow-y-auto pt-1 pr-1.5 pb-4 pl-4"
 			>
 				{#if data.pending.length === 0}
 					<p class="rounded border border-gray-800 bg-gray-900/60 p-4 text-sm text-gray-500">
@@ -1421,15 +1440,17 @@
 											title="Manage singer"
 											onclick={() => rotation.showSinger(req.name)}
 											class="text-left font-semibold wrap-anywhere underline decoration-gray-600 underline-offset-4 hover:text-purple-300"
-											>{req.name}</button
 										>
+											{req.name}
+										</button>
 									{:else}
 										<button
 											type="button"
 											onclick={() => openTurn(req)}
 											class="rounded bg-amber-950 px-2 py-1 text-sm font-medium text-amber-200 hover:bg-amber-900"
-											>Assign singer</button
 										>
+											Assign singer
+										</button>
 									{/if}
 									{#if unread.includes(req.id)}
 										<button
@@ -1437,13 +1458,15 @@
 											title="Mark seen"
 											onclick={() => (unread = unread.filter((id) => id !== req.id))}
 											class="rounded bg-cyan-900 px-1.5 py-0.5 text-xs font-medium text-cyan-100"
-											>New</button
 										>
+											New
+										</button>
 									{/if}
 									{#if randomLabel}<span
 											class="rounded bg-purple-950 px-1.5 py-0.5 text-xs text-purple-200"
-											>{randomLabel}</span
-										>{/if}
+										>
+											{randomLabel}
+										</span>{/if}
 								</div>
 								{#if req.title}
 									<p class="my-1 text-sm wrap-anywhere text-gray-200">
@@ -1455,8 +1478,10 @@
 									<button
 										type="button"
 										class="my-1 rounded px-1 py-1 text-sm text-cyan-300 hover:bg-cyan-950"
-										onclick={() => openTurn(req)}>+ Add song</button
+										onclick={() => openTurn(req)}
 									>
+										+ Add song
+									</button>
 								{/if}
 								<p class="text-xs text-gray-400">
 									<span class="text-purple-300">{req.wait}</span>
@@ -1524,8 +1549,10 @@
 											<button
 												type="button"
 												class="underline decoration-gray-600 underline-offset-4 hover:text-purple-300"
-												onclick={() => rotation.showSinger(song.name)}>{song.name}</button
+												onclick={() => rotation.showSinger(song.name)}
 											>
+												{song.name}
+											</button>
 											· {@render explicitBadge(song.title, song.artist)}
 											{song.title || 'Song not listed'}
 										</p>
@@ -1534,11 +1561,13 @@
 											</p>{:else if !song.title}<button
 												type="button"
 												onclick={() => openTurn(song)}
-												class="text-cyan-300">Add song</button
-											>{/if}
-										{#if unread.includes(song.id)}<span class="text-xs text-cyan-300"
-												>New request</span
-											>{/if}
+												class="text-cyan-300"
+											>
+												Add song
+											</button>{/if}
+										{#if unread.includes(song.id)}<span class="text-xs text-cyan-300">
+												New request
+											</span>{/if}
 									</div>
 									{@render reviewSong(song)}
 									{@render removeSong(song)}
@@ -1586,8 +1615,10 @@
 													<button
 														type="button"
 														class="text-cyan-300 hover:underline"
-														onclick={() => openTurn(req)}>+ Add song</button
+														onclick={() => openTurn(req)}
 													>
+														+ Add song
+													</button>
 												{/if}
 												{#if randomLabel}
 													<span

@@ -1,8 +1,8 @@
 import type { Actions, PageServerLoad } from './$types';
 import { fail } from '@sveltejs/kit';
-import { eventRandomLists, randomListEntries, randomLists } from '$lib/server/db/schema';
+import { eventRandomLists, randomListEntries, randomLists } from '#lib/server/db/schema.ts';
 import { asc, eq, sql } from 'drizzle-orm';
-import type { RandomListKind } from '$lib/random-lists';
+import type { RandomListKind } from '#lib/random-lists.ts';
 
 type SongEntry = { title: string; artist: string | null };
 

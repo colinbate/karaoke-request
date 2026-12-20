@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
-	import type { SubmitFunction } from '@sveltejs/kit';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import type { PageData } from './$types';
 
 	let {
@@ -40,16 +39,19 @@
 </script>
 
 <div class="mt-1 flex items-center justify-between text-xs">
-	<span class={closed ? 'text-amber-300' : 'text-gray-400'}
-		>{closed || !event.requestsOpen
+	<span class={closed ? 'text-amber-300' : 'text-gray-400'}>
+		{closed || !event.requestsOpen
 			? 'New singers paused'
-			: 'Accepting new singers'}{event.rotationLimit
-			? ` · ${event.rotationLimit} min limit`
-			: ''}</span
+			: 'Accepting new singers'}{event.rotationLimit ? ` · ${event.rotationLimit} min limit` : ''}
+	</span>
+
+	<button
+		type="button"
+		onclick={open}
+		class="rounded px-2 py-1.5 text-purple-300 hover:bg-gray-800"
 	>
-	<button type="button" onclick={open} class="rounded px-2 py-1.5 text-purple-300 hover:bg-gray-800"
-		>Rotation limits</button
-	>
+		Rotation limits
+	</button>
 </div>
 <dialog
 	bind:this={dialog}
@@ -62,8 +64,8 @@
 			Pause new singers when either limit is reached. Existing singers and host requests can
 			continue. Leave a field blank to disable that limit.
 		</p>
-		<label class="block"
-			>Maximum round length (minutes)
+		<label class="block">
+			Maximum round length (minutes)
 			<input
 				name="limit"
 				type="number"
@@ -76,8 +78,8 @@
 		<p class="text-xs text-gray-400">
 			Allow 4½ minutes per singer or group, including reserved places for deferred singers.
 		</p>
-		<label class="block"
-			>Stop new singers at (local time)
+		<label class="block">
+			Stop new singers at (local time)
 			<input
 				type="datetime-local"
 				bind:value={cutoff}
@@ -89,13 +91,16 @@
 			<button
 				type="button"
 				onclick={() => dialog.close()}
-				class="rounded px-4 py-2 hover:bg-gray-800">Cancel</button
+				class="rounded px-4 py-2 hover:bg-gray-800"
 			>
+				Cancel
+			</button>
 			<button
 				disabled={saving}
 				class="rounded bg-purple-700 px-4 py-2 hover:bg-purple-600 disabled:opacity-50"
-				>Save limits</button
 			>
+				Save limits
+			</button>
 		</div>
 	</form>
 </dialog>

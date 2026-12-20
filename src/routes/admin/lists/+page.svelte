@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { enhanceWithoutReset } from '$lib/utils.js';
+	import { enhanceWithoutReset } from '#lib/utils.js';
 
 	let { data } = $props();
 
@@ -19,7 +19,8 @@
 	<div class="mx-auto max-w-5xl">
 		<header class="mb-6 flex items-center justify-between gap-4">
 			<div class="flex items-center gap-3">
-				<a href={resolve('/admin')} class="text-gray-400 hover:text-gray-200">&larr;</a>
+				<a href={resolve('admin')} class="text-gray-400 hover:text-gray-200">&larr;</a>
+
 				<h1 class="text-2xl font-bold">Random Lists</h1>
 			</div>
 		</header>
@@ -104,7 +105,7 @@
 								class="size-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180"
 								aria-hidden="true"
 							>
-								<path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6" />
+								<path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"></path>
 							</svg>
 						</div>
 					</summary>
@@ -133,6 +134,7 @@
 									class="w-full rounded bg-gray-800 px-3 py-2 text-sm text-gray-300 placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:outline-none"
 									placeholder="Admin note">{list.note}</textarea
 								>
+
 								<label class="flex items-center gap-2 text-sm text-gray-300">
 									<input
 										type="checkbox"

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import EventStatus from '$lib/comp/event-status.svelte';
+	import EventStatus from '#lib/comp/event-status.svelte';
 
 	import type { PageProps } from './$types';
 	let { data, form }: PageProps = $props();
@@ -21,7 +21,7 @@
 		<header class="mb-6 flex items-center justify-between">
 			<h1 class="text-2xl font-bold">Event Management</h1>
 			<a
-				href={resolve('/admin/lists')}
+				href={resolve('admin/lists')}
 				class="rounded bg-gray-800 px-3 py-2 text-sm hover:bg-gray-700"
 			>
 				Random Lists
@@ -132,8 +132,9 @@
 							</a>
 						{:else}
 							<details class="mt-2 text-sm">
-								<summary class="cursor-pointer text-purple-300">Reuse this link for a venue</summary
-								>
+								<summary class="cursor-pointer text-purple-300">
+									Reuse this link for a venue
+								</summary>
 								<form
 									method="POST"
 									action="?/makeVenue"
@@ -149,9 +150,9 @@
 										placeholder="Venue name"
 										class="min-w-0 rounded bg-gray-800 px-3 py-2"
 									/>
-									<button class="rounded bg-purple-700 px-3 py-1 hover:bg-purple-600"
-										>Save venue</button
-									>
+									<button class="rounded bg-purple-700 px-3 py-1 hover:bg-purple-600">
+										Save venue
+									</button>
 								</form>
 							</details>
 						{/if}
@@ -173,14 +174,15 @@
 					</form>
 
 					<a
-						href={resolve(`/event/${event.venueCode ?? event.code}?kiosk=1`)}
+						href={resolve(`event/${event.venueCode ?? event.code}?kiosk=1`)}
 						target="_blank"
 						rel="noopener noreferrer"
 						class="rounded bg-purple-950 px-3 py-1 text-sm text-purple-200 hover:bg-purple-900"
-						>Kiosk ↗</a
 					>
+						Kiosk ↗
+					</a>
 					<a
-						href={resolve(`/admin/${event.code}`)}
+						href={resolve(`admin/${event.code}`)}
 						class="rounded bg-gray-700 px-3 py-1 text-sm hover:bg-gray-600"
 					>
 						Queue →

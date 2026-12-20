@@ -2,13 +2,8 @@
 // for information about these interfaces
 declare global {
 	namespace App {
-		interface Platform {
-			env: Env;
-			cf: CfProperties;
-			ctx: ExecutionContext;
-		}
 		interface Locals {
-			db: import('$lib/server/db').ORM;
+			db: import('#lib/server/db/index.ts').ORM;
 		}
 	}
 }

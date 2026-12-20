@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { tick, onDestroy, type Snippet } from 'svelte';
-	import type { SubmitFunction } from '@sveltejs/kit';
 	import { GripVertical } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
@@ -148,13 +147,13 @@
 		<h2 class="font-semibold">
 			Move {current?.name || 'Unassigned'}{current?.title ? ' · ' + current.title : ''}
 		</h2>
-		<label class="block text-sm"
-			>Singer position
+		<label class="block text-sm">
+			Singer position
 			<select class="mt-2 block w-full rounded border-gray-700 bg-gray-800" bind:value={target}>
 				{#each heads as request, i (request.id)}
-					<option value={request.id}
-						>{i + 1} · {request.name || 'Unassigned'} — {request.title || 'Song not listed'}</option
-					>
+					<option value={request.id}>
+						{i + 1} · {request.name || 'Unassigned'} — {request.title || 'Song not listed'}
+					</option>
 				{/each}
 			</select>
 		</label>
@@ -162,12 +161,16 @@
 			<button
 				type="button"
 				class="rounded px-3 py-2 hover:bg-gray-800"
-				onclick={() => dialog.close()}>Cancel</button
+				onclick={() => dialog.close()}
 			>
+				Cancel
+			</button>
 			<button
 				disabled={!current || target === selected || !target}
-				class="rounded bg-purple-700 px-4 py-2 disabled:opacity-50">Move</button
+				class="rounded bg-purple-700 px-4 py-2 disabled:opacity-50"
 			>
+				Move
+			</button>
 		</div>
 	</form>
 </dialog>

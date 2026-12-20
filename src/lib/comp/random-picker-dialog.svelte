@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import type { RandomListItem } from '$lib/random-lists';
+	import type { RandomListItem } from '#lib/random-lists.ts';
 
 	type Props = {
 		title: string;

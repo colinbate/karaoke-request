@@ -2,10 +2,9 @@
 	import { tick, type Snippet } from 'svelte';
 	import HostDialog from './host-dialog.svelte';
 	import ConfirmAction from './confirm-action.svelte';
-	import { enhance } from '$app/forms';
-	import type { SubmitFunction } from '@sveltejs/kit';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { Star, Pencil, X, ArrowRight, Users } from '@lucide/svelte';
-	import { singerKey } from '$lib/rotation';
+	import { singerKey } from '#lib/rotation.ts';
 	import type { PageData } from './$types';
 
 	let {
@@ -38,7 +37,9 @@
 
 	const edit: SubmitFunction = async ({ formData, cancel }) => {
 		const merge = formData.get('op') === 'merge';
+
 		const destination = merge ? target : formData.get('op') === 'count' ? source : renamed.trim();
+
 		if (
 			busy ||
 			!destination ||
@@ -152,8 +153,9 @@
 				value="add"
 				disabled={busy || !name.trim() || duplicate}
 				class="rounded bg-purple-700 px-3 text-sm font-medium hover:bg-purple-600 disabled:opacity-50"
-				>Add singer</button
 			>
+				Add singer
+			</button>
 		</form>
 		{#if duplicate}<p class="text-xs text-amber-200">
 				This singer is already in the rotation.
@@ -231,9 +233,10 @@
 					</p>
 					{#if singer.queue.length > 1}
 						<details class="mt-1 text-xs text-cyan-300">
-							<summary class="cursor-pointer truncate py-1 hover:underline"
-								>{singer.queue.length} pending · {singer.queue[0].title}</summary
-							>
+							<summary class="cursor-pointer truncate py-1 hover:underline">
+								{singer.queue.length} pending · {singer.queue[0].title}
+							</summary>
+
 							<ol class="divide-y divide-gray-800">
 								{#each singer.queue as song (song.id)}
 									<li>
@@ -272,8 +275,10 @@
 						previous = count = singer.count;
 						target = message = error = editError = '';
 						editor.showModal();
-					}}><Pencil class="size-4" /></button
+					}}
 				>
+					<Pencil class="size-4" />
+				</button>
 				<div class="space-y-1 text-center">
 					<form method="POST" action="?/singer" use:enhance={save}>
 						<input type="hidden" name="name" value={singer.name} />
@@ -283,8 +288,9 @@
 							disabled={busy}
 							aria-label={`Record that ${singer.name} sang`}
 							class="rounded bg-emerald-800 px-4 py-2 text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
-							>Sang</button
 						>
+							Sang
+						</button>
 					</form>
 					{#if singer.slot !== undefined && singer.nextRequest}
 						<form method="POST" action="?/rotationAction" use:enhance={save}>
@@ -296,8 +302,9 @@
 								aria-label={`Defer ${singer.name}`}
 								title="Hold this singer’s songs with a two-minute grace period"
 								class="w-full rounded py-1.5 text-sm text-amber-300 hover:bg-amber-950 disabled:opacity-50"
-								>Defer</button
 							>
+								Defer
+							</button>
 						</form>
 					{/if}
 					{#if singer.lastManualId !== null}
@@ -307,8 +314,10 @@
 								value={singer.lastManualId}
 								disabled={busy}
 								aria-label={`Undo ${singer.name}'s last manual song`}
-								class="px-2 py-1 text-xs text-gray-400 hover:text-white">Undo</button
+								class="px-2 py-1 text-xs text-gray-400 hover:text-white"
 							>
+								Undo
+							</button>
 						</form>
 					{/if}
 				</div>
@@ -326,16 +335,18 @@
 							disabled={busy}
 							aria-label={`Bring back ${singer.name} first`}
 							class="rounded bg-purple-700 px-3 py-2 hover:bg-purple-600 disabled:opacity-50"
-							>Bring back first</button
 						>
+							Bring back first
+						</button>
 						<button
 							name="kind"
 							value="next"
 							disabled={busy}
 							aria-label={`Bring back ${singer.name} next round`}
 							class="rounded bg-gray-800 px-3 py-2 hover:bg-gray-700 disabled:opacity-50"
-							>Next round</button
 						>
+							Next round
+						</button>
 					</form>
 				{/if}
 			</li>
@@ -360,13 +371,15 @@
 			type="button"
 			aria-label="Close singer editor"
 			class="rounded p-2 hover:bg-gray-800"
-			onclick={() => editor.close()}><X class="size-5" /></button
+			onclick={() => editor.close()}
 		>
+			<X class="size-5" />
+		</button>
 	</div>
 	<form method="POST" action="?/editSinger" use:enhance={edit} class="flex items-end gap-2 text-sm">
 		<input type="hidden" name="name" value={source} />
-		<label class="min-w-0 flex-1"
-			>Singer name
+		<label class="min-w-0 flex-1">
+			Singer name
 			<input
 				name="destination"
 				required
@@ -379,8 +392,9 @@
 			value="rename"
 			disabled={busy || !renamed.trim() || renamed.trim() === source}
 			class="rounded bg-purple-700 px-3 py-2.5 hover:bg-purple-600 disabled:opacity-50"
-			>Rename</button
 		>
+			Rename
+		</button>
 	</form>
 	<form
 		method="POST"
@@ -391,8 +405,8 @@
 		<input type="hidden" name="name" value={source} />
 		<input type="hidden" name="previous" value={previous} />
 		<div class="flex items-end gap-2">
-			<label class="min-w-0 flex-1"
-				>Song count
+			<label class="min-w-0 flex-1">
+				Song count
 				<input
 					type="number"
 					name="count"
@@ -413,8 +427,9 @@
 					count < 0 ||
 					!Number.isSafeInteger(count)}
 				class="rounded bg-purple-700 px-3 py-2.5 hover:bg-purple-600 disabled:opacity-50"
-				>Save count</button
 			>
+				Save count
+			</button>
 		</div>
 		<p class="text-xs text-gray-400">
 			Lowering the count skips the latest turns in rotation. Completed songs stay in history.
@@ -429,8 +444,8 @@
 		>
 			<input type="hidden" name="name" value={source} />
 			<div class="flex items-end gap-2">
-				<label class="min-w-0 flex-1"
-					>Merge into
+				<label class="min-w-0 flex-1">
+					Merge into
 					<select
 						name="destination"
 						required
@@ -448,8 +463,9 @@
 					value="merge"
 					disabled={busy || !target}
 					class="rounded bg-purple-700 px-3 py-2.5 hover:bg-purple-600 disabled:opacity-50"
-					>Merge</button
 				>
+					Merge
+				</button>
 			</div>
 			<p class="text-xs text-gray-400">
 				Keeps the selected name and combines both singers’ requests, song counts and regular status.

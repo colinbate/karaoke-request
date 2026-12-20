@@ -1,9 +1,10 @@
-import { assessSong } from '$lib/server/suitability';
-import { isExplicit } from '$lib/server/moderation';
-import { FIRST_SLOT } from '$lib/schedule';
-import { singerKey, moveRequest, planCountChange, planSingerEdit } from '$lib/rotation';
-import { youtubeVideo } from '$lib/youtube';
-import { isDisplayColors } from '$lib/display';
+import { env } from 'cloudflare:workers';
+import { assessSong } from '#lib/server/suitability.ts';
+import { isExplicit } from '#lib/server/moderation.ts';
+import { FIRST_SLOT } from '#lib/schedule.ts';
+import { singerKey, moveRequest, planCountChange, planSingerEdit } from '#lib/rotation.ts';
+import { youtubeVideo } from '#lib/youtube.ts';
+import { isDisplayColors } from '#lib/display.ts';
 import type { PageServerLoad, Actions } from './$types';
 import {
 	rotationActions,
@@ -14,17 +15,17 @@ import {
 	eventRandomLists,
 	events,
 	requests,
-} from '$lib/server/db/schema';
+} from '#lib/server/db/schema.ts';
 import { eq, and, ne, sql } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
-import { CODE_REGEX } from '$lib/types';
-import { getQueueData, getSchedule } from '$lib/server/queue';
+import { CODE_REGEX } from '#lib/types.ts';
+import { getQueueData, getSchedule } from '#lib/server/queue.ts';
 
 export const load: PageServerLoad = ({ locals, params, url }) =>
 	getQueueData(locals.db, params.eventCode, url);
 
 export const actions: Actions = {
-	assessSong: async ({ request, locals, params, platform }) => {
+	assessSong: async ({ request, locals, params }) => {
 		const id = Number((await request.formData()).get('id'));
 		if (!CODE_REGEX.test(params.eventCode) || !Number.isSafeInteger(id) || id <= 0)
 			return fail(400, { error: 'Choose a queued song.' });
@@ -44,13 +45,7 @@ export const actions: Actions = {
 			return fail(409, { error: 'This song is no longer queued or suitability checks are off.' });
 		if (song.title.length > 300 || song.artist.length > 300)
 			return fail(400, { error: 'The title or artist is too long to assess.' });
-		if (import.meta.env?.DEV && process.env.KARAOKE_REMOTE_AI !== '1')
-			return fail(503, {
-				error:
-					'Live AI is off in local development. To test it, start the dev server with KARAOKE_REMOTE_AI=1.',
-			});
-		const env = platform?.env;
-		if (!env?.AI || !env.AI_GATEWAY_ID)
+		if (!env.AI || !env.AI_GATEWAY_ID)
 			return fail(503, { error: 'The Cloudflare AI binding or gateway is unavailable.' });
 		try {
 			const assessment = await assessSong(

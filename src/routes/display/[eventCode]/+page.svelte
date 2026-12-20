@@ -1,7 +1,6 @@
 <script lang="ts">
 	import Promotion from './promotion.svelte';
-	import IntermissionSlide from '$lib/comp/intermission-slide.svelte';
-	import QRCode from 'qrcode';
+	import IntermissionSlide from '#lib/comp/intermission-slide.svelte';
 	import { onMount } from 'svelte';
 	import type { PageProps } from './$types';
 	import {
@@ -14,7 +13,7 @@
 		isDisplayState,
 		type DisplayPatch,
 		type DisplayState,
-	} from '$lib/display';
+	} from '#lib/display.ts';
 	import { fade, fly } from 'svelte/transition';
 
 	let { data }: PageProps = $props();
@@ -59,15 +58,19 @@
 		const url = requestUrl;
 		let cancelled = false;
 
-		QRCode.toDataURL(url, {
-			errorCorrectionLevel: 'M',
-			margin: 4,
-			scale: 32,
-			color: {
-				dark: '#111827',
-				light: '#ffffff',
-			},
-		})
+		// Loaded in the browser only: the server build of qrcode needs Node's fs.
+		import('qrcode')
+			.then(({ default: QRCode }) =>
+				QRCode.toDataURL(url, {
+					errorCorrectionLevel: 'M',
+					margin: 4,
+					scale: 32,
+					color: {
+						dark: '#111827',
+						light: '#ffffff',
+					},
+				})
+			)
 			.then(async (generated) => {
 				const image = new Image();
 				image.src = generated;

@@ -1,8 +1,8 @@
 import { isExplicit } from './moderation';
-import { requestUrl } from '$lib/server/venue';
-import { schedule, admissionClosed } from '$lib/schedule';
-import { singerRotation, singerKey } from '$lib/rotation';
-import type { ORM } from '$lib/server/db';
+import { requestUrl } from '#lib/server/venue.ts';
+import { schedule, admissionClosed } from '#lib/schedule.ts';
+import { singerRotation, singerKey } from '#lib/rotation.ts';
+import type { ORM } from '#lib/server/db/index.ts';
 import {
 	rotationActions,
 	eventSingers,
@@ -13,11 +13,11 @@ import {
 	randomListEntries,
 	randomLists,
 	requests,
-} from '$lib/server/db/schema';
+} from '#lib/server/db/schema.ts';
 import { eq, and, desc, asc, sql } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
-import { CODE_REGEX } from '$lib/types';
-import { songValue, type RandomPickerList } from '$lib/random-lists';
+import { CODE_REGEX } from '#lib/types.ts';
+import { songValue, type RandomPickerList } from '#lib/random-lists.ts';
 
 function scheduleQueries(db: ORM, eventCode: string) {
 	return [
