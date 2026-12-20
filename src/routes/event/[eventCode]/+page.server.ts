@@ -11,9 +11,9 @@ import {
 	requests,
 } from '$lib/server/db/schema';
 import { eq, ne, and, desc, asc, sql } from 'drizzle-orm';
-import { CODE_REGEX, SESSION_KEY } from '$lib/types';
-import { getId } from '$lib/random';
-import { songValue, type RandomPickerList } from '$lib/random-lists';
+import { CODE_REGEX } from '$lib/types';
+import { guestSession, requestSession } from '$lib/server/guest-session';
+import { parseSongValue, songValue, type RandomPickerList } from '$lib/random-lists';
 
 type RandomRequestSource = {
 	fromRandomList: 0 | 1;
@@ -26,24 +26,6 @@ const noRandomSource: RandomRequestSource = {
 	randomListTitle: null,
 	randomListKind: null,
 };
-
-function parseSongValue(value: string | undefined): [string, string] | null {
-	try {
-		const parsed: unknown = JSON.parse(value || '[]');
-		if (
-			Array.isArray(parsed) &&
-			parsed.length === 2 &&
-			typeof parsed[0] === 'string' &&
-			typeof parsed[1] === 'string'
-		) {
-			return [parsed[0], parsed[1]];
-		}
-	} catch {
-		return null;
-	}
-
-	return null;
-}
 
 function randomListKind(value: FormDataEntryValue | null): 'song' | 'artist' | null {
 	if (value === 'song' || value === 'artist') {
@@ -126,7 +108,7 @@ async function getRandomRequestSource(
 	};
 }
 
-export const load: PageServerLoad = async ({ locals, cookies, params }) => {
+export const load: PageServerLoad = async ({ locals, cookies, params, url }) => {
 	const linkCode = params.eventCode;
 	if (linkCode === 'browse') {
 		return {
@@ -166,18 +148,14 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 		};
 	}
 
-	let sessionId = cookies.get(SESSION_KEY);
-	if (!sessionId) {
-		sessionId = getId();
-		cookies.set(SESSION_KEY, sessionId, { path: '/' });
-	}
+	const sessionId = guestSession(cookies, url.searchParams.has('kiosk'));
 	const [myrequests, featuredRows] = await locals.db.batch([
 		locals.db
 			.select()
 			.from(requests)
 			.where(
 				and(
-					eq(requests.sessionId, sessionId),
+					sessionId ? eq(requests.sessionId, sessionId) : sql`0`,
 					eq(requests.eventCode, eventCode),
 					ne(requests.status, 'removed')
 				)
@@ -277,7 +255,7 @@ export const load: PageServerLoad = async ({ locals, cookies, params }) => {
 };
 
 export const actions = {
-	default: async ({ request, locals, cookies, params }) => {
+	default: async ({ request, locals, cookies, params, url }) => {
 		const linkCode = params.eventCode;
 		if (!CODE_REGEX.test(linkCode)) {
 			error(404, 'Event not found.');
@@ -291,7 +269,7 @@ export const actions = {
 			return fail(409, {
 				error: 'The event has changed. Please check the current event and try again.',
 			});
-		const sessionId = cookies.get(SESSION_KEY);
+		const sessionId = requestSession(cookies, url.searchParams.has('kiosk'));
 		const name = (formData.get('name') as string)?.trim();
 		const song = (formData.get('song') as string)?.trim();
 		const parsedSong = parseSongValue(song);

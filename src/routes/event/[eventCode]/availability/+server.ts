@@ -9,9 +9,9 @@ export const GET: RequestHandler = async ({ locals, params, cookies, url }) => {
 	const event = await resolveEvent(locals.db, params.eventCode);
 	if (!event) error(404, 'Event not found.');
 	const eventCode = event.code;
-	const session = cookies.get(SESSION_KEY);
+	const session = url.searchParams.has('waits') ? cookies.get(SESSION_KEY) : undefined;
 	let waits: Record<number, string> | undefined;
-	if (session && url.searchParams.has('waits')) {
+	if (session) {
 		const { pending, deferred, done } = await getSchedule(locals.db, eventCode);
 		waits = {};
 		for (const song of pending) if (song.sessionId === session) waits[song.id] = song.wait;

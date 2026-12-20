@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page as route } from '$app/state';
 	import { ArrowLeft, Bookmark, ChevronRight, ListMusic } from '@lucide/svelte';
-	import { songValue } from '$lib/random-lists';
+	import { parseSongValue, songValue } from '$lib/random-lists';
 	import { createSongSearch } from '$lib/song-search';
 	import { S, type Song } from '$lib/types';
 	import { innerHeight } from 'svelte/reactivity/window';
@@ -12,8 +12,9 @@
 	import { enhance } from '$app/forms';
 	import type { PageProps } from './$types';
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { Debounced, onClickOutside } from 'runed';
+	import KioskPrompt from './kiosk-prompt.svelte';
 	import RandomPickerDialog from '$lib/comp/random-picker-dialog.svelte';
 	import type { RandomListItem, RandomPickerList } from '$lib/random-lists';
 
@@ -26,6 +27,13 @@
 	let { data, form }: PageProps = $props();
 
 	const eventCode = $derived(route.params.eventCode!);
+	const kiosk = $derived(route.url.searchParams.has('kiosk') && !data.readonly);
+	const canSave = $derived(!data.readonly && !kiosk);
+	let kioskPrompt: KioskPrompt | undefined = $state();
+	let sending = $state(false);
+	let sent = $state(false);
+	let confirmationTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(confirmationTimer));
 	const storageKey = $derived(savedSongsKey(data.venueCode ?? eventCode));
 	let requestsOpen = $derived(data.requestsOpen);
 	let saved = $state.raw<SavedSong[]>([]);
@@ -36,9 +44,7 @@
 	let refreshWaits: (() => Promise<void>) | undefined;
 	let availabilityStale = $state(false);
 	const savedKeys = $derived(new Set(saved.map((song) => songValue(song.title, song.artist))));
-	const viewingSaved = $derived(
-		!data.readonly && route.url.searchParams.get('playlist') === 'saved'
-	);
+	const viewingSaved = $derived(canSave && route.url.searchParams.get('playlist') === 'saved');
 	const playlist = $derived(
 		viewingSaved
 			? {
@@ -67,18 +73,46 @@
 			menuOpen = false;
 			activePickerList = null;
 			namePrompt = false;
+			kioskPrompt?.dismiss();
 		}
 	}
 
-	const submitRequest: SubmitFunction = ({ cancel, formData }) => {
+	const submitRequest: SubmitFunction = async ({ cancel, formData }) => {
 		formData.set('eventCode', data.eventCode);
-		if (!requestsOpen || !requireName()) {
+		if (!requestsOpen || sending || (!kiosk && !requireName())) {
 			cancel();
 			return;
 		}
-		saveName();
+		sent = false;
 		requestError = '';
+		if (kiosk) {
+			const song = parseSongValue(String(formData.get('song')));
+			const name = song && (await kioskPrompt?.ask(...song));
+			if (!name || !requestsOpen || !kiosk || formData.get('eventCode') !== data.eventCode) {
+				cancel();
+				return;
+			}
+			formData.set('name', name);
+			sending = true;
+		} else {
+			saveName();
+		}
 		return async ({ result, update }) => {
+			sending = false;
+			if (kiosk && result.type === 'success') {
+				sent = true;
+				clearTimeout(confirmationTimer);
+				confirmationTimer = setTimeout(() => (sent = false), 4000);
+				search = '';
+				selectedStyle = '';
+				page = 0;
+				artistRollSource = null;
+				return;
+			}
+			if (kiosk && result.type === 'error') {
+				requestError = 'Could not confirm your request. Check with the host before trying again.';
+				return;
+			}
 			if (result.type === 'failure' && result.status !== 409) {
 				requestError =
 					typeof result.data?.error === 'string'
@@ -140,7 +174,7 @@
 	// Keep in-memory saves across playlist navigation even when storage is disabled.
 	$effect(() => {
 		const key = storageKey;
-		if (eventCode === 'browse') return;
+		if (!canSave) return;
 		function syncSaved(event: StorageEvent) {
 			if (event.key === key || event.key === null) saved = readSavedSongs(event.newValue);
 		}
@@ -249,7 +283,11 @@
 			: `Finding from ${activePickerList.title}`;
 	});
 	let pickerPickedLabel = $derived(
-		activePickerList?.kind === 'song' ? 'Requesting this one...' : 'Searching this artist...'
+		activePickerList?.kind === 'song'
+			? kiosk
+				? 'Your song!'
+				: 'Requesting this one...'
+			: 'Searching this artist...'
 	);
 
 	// Reset page when filters change
@@ -269,6 +307,13 @@
 			.then((r) => r.json<string[]>())
 			.catch((err) => (console.error(err), []))
 			.then((arr) => (styles = arr));
+	});
+
+	$effect(() => {
+		if (kiosk) {
+			userName = '';
+			return;
+		}
 		try {
 			userName = localStorage.getItem(STORED_NAME_KEY) ?? '';
 		} catch {
@@ -288,6 +333,7 @@
 	}
 
 	function saveName() {
+		if (kiosk) return;
 		try {
 			if (userName) localStorage.setItem(STORED_NAME_KEY, userName);
 		} catch {
@@ -296,7 +342,7 @@
 	}
 
 	function openPicker(list: RandomPickerList) {
-		if (!requireName()) {
+		if (!kiosk && !requireName()) {
 			return;
 		}
 
@@ -366,11 +412,11 @@
 		>
 			<h3 class="text-xl font-semibold">{data.eventName} is over.</h3>
 			<span>Thanks for joining!</span>
-			<a
-				href={resolve('/')}
-				class="rounded bg-purple-600 px-3 py-1 text-sm font-medium hover:bg-purple-500"
-				>Return Home</a
-			>
+			{#if !kiosk}<a
+					href={resolve('/')}
+					class="rounded bg-purple-600 px-3 py-1 text-sm font-medium hover:bg-purple-500"
+					>Return Home</a
+				>{/if}
 		</div>
 	{:else}
 		<!-- Header -->
@@ -378,13 +424,16 @@
 			class="flex items-center gap-3 border-b border-gray-800 px-4 py-2"
 			bind:clientHeight={headerHeight}
 		>
-			<a href={resolve('/')} aria-label="Home">
-				<svg class="h-8 w-8 text-purple-500" viewBox="0 0 640 640" fill="currentColor"
-					><path
-						d="M499.7 70.8C507.5 76.8 512 86.1 512 96L512 192C512 206.7 502 219.5 487.8 223L384 249L384 464C384 517 333.9 560 272 560C210.1 560 160 517 160 464C160 411 210.1 368 272 368C289.2 368 305.5 371.3 320 377.2L320 128C320 113.3 330 100.5 344.2 97L472.2 65C481.8 62.6 491.9 64.8 499.7 70.8z"
-					/></svg
-				>
-			</a>
+			{#if kiosk}
+				<span class="rounded bg-purple-950 px-2 py-1 text-sm text-purple-200">Kiosk</span>
+			{:else}
+				<a href={resolve('/')} aria-label="Home">
+					<svg class="h-8 w-8 text-purple-500" viewBox="0 0 640 640" fill="currentColor"
+						><path
+							d="M499.7 70.8C507.5 76.8 512 86.1 512 96L512 192C512 206.7 502 219.5 487.8 223L384 249L384 464C384 517 333.9 560 272 560C210.1 560 160 517 160 464C160 411 210.1 368 272 368C289.2 368 305.5 371.3 320 377.2L320 128C320 113.3 330 100.5 344.2 97L472.2 65C481.8 62.6 491.9 64.8 499.7 70.8z"
+						/></svg
+					>
+				</a>{/if}
 			<h1 class="min-w-0 truncate text-lg font-semibold">{data.eventName || 'Karaoke'}</h1>
 			{#if data.readonly}
 				<div class="ml-auto">
@@ -392,7 +441,7 @@
 				</div>
 			{:else}
 				<div class="relative ml-auto flex items-center gap-2">
-					{#if data.requests.length > 0}
+					{#if !kiosk && data.requests.length > 0}
 						<button
 							onclick={openRequestsDialog}
 							class="rounded-full bg-purple-600 px-2 py-0.5 text-xs transition-colors hover:bg-purple-500"
@@ -401,7 +450,7 @@
 							{data.requests.length}
 						</button>
 					{/if}
-					{#if requestsOpen}
+					{#if requestsOpen && !kiosk}
 						<input
 							type="text"
 							data-1p-ignore
@@ -462,21 +511,28 @@
 		</header>
 
 		<div bind:clientHeight={noticeHeight} role="status" class="shrink-0">
+			{#if kiosk && (sent || sending)}
+				<p class="bg-emerald-950 px-4 py-2 text-emerald-200">
+					{sending ? 'Sending request…' : 'Request sent to the host.'}
+				</p>
+			{/if}
 			{#if requestError && requestsOpen}<p class="bg-amber-950/60 px-4 py-2 text-sm text-amber-200">
 					{requestError}
 				</p>{/if}
 			{#if !data.readonly && !requestsOpen}
 				<p class="bg-amber-950/60 px-4 py-2 text-sm text-amber-200">
 					<strong>{data.betweenEvents ? 'No event is live right now.' : 'Requests paused.'}</strong>
-					{rejected ? 'Your request wasn’t sent. ' : ''}You can still browse and save songs.
+					{rejected ? 'Your request wasn’t sent. ' : ''}You can still browse{canSave
+						? ' and save'
+						: ''} songs.
 				</p>
 			{/if}
 			{#if availabilityStale && !data.readonly}
 				<p class="px-4 py-1 text-sm text-amber-200">
-					Checking whether requests are open. You can still save songs.
+					Checking whether requests are open. {canSave ? 'You can still save songs.' : ''}
 				</p>
 			{/if}
-			{#if temporary && !data.readonly}
+			{#if temporary && canSave}
 				<p class="px-4 py-1 text-sm text-amber-200">
 					Browser storage unavailable. Saved songs will only last until you leave this page.
 				</p>
@@ -488,20 +544,22 @@
 				(r) => r.title === title && r.artist === artist
 			)}
 			{#if !data.readonly}
-				{@const isSaved = savedKeys.has(songValue(title, artist))}
-				<button
-					type="button"
-					aria-pressed={isSaved}
-					aria-label={`Save ${title} by ${artist}`}
-					title={isSaved ? 'Remove from saved songs' : 'Save song'}
-					onclick={() => toggleSaved(title, artist)}
-					class={[
-						'ml-1 grid size-10 shrink-0 place-items-center rounded hover:bg-purple-900/40',
-						isSaved ? 'text-purple-300' : 'text-gray-400',
-					]}
-				>
-					<Bookmark class={['size-5', isSaved && 'fill-current']} />
-				</button>
+				{#if canSave}
+					{@const isSaved = savedKeys.has(songValue(title, artist))}
+					<button
+						type="button"
+						aria-pressed={isSaved}
+						aria-label={`Save ${title} by ${artist}`}
+						title={isSaved ? 'Remove from saved songs' : 'Save song'}
+						onclick={() => toggleSaved(title, artist)}
+						class={[
+							'ml-1 grid size-10 shrink-0 place-items-center rounded hover:bg-purple-900/40',
+							isSaved ? 'text-purple-300' : 'text-gray-400',
+						]}
+					>
+						<Bookmark class={['size-5', isSaved && 'fill-current']} />
+					</button>
+				{/if}
 				{#if alreadyRequested}
 					<span class="ml-2 shrink-0 rounded bg-gray-700 px-3 py-1 text-sm text-gray-400">
 						Requested
@@ -510,6 +568,7 @@
 					<button
 						type="submit"
 						name="song"
+						disabled={sending}
 						value={songValue(title, artist)}
 						class="ml-2 shrink-0 rounded bg-purple-600 px-3 py-1 text-sm font-medium hover:bg-purple-500"
 					>
@@ -523,7 +582,7 @@
 			<section class="flex min-h-0 flex-1 flex-col" aria-labelledby="playlist-title">
 				<div class="border-b border-gray-800 px-4 py-3">
 					<a
-						href={resolve('/event/[eventCode]', { eventCode: route.params.eventCode! })}
+						href={resolve(`/event/${eventCode}${kiosk ? '?kiosk=1' : ''}`)}
 						class="inline-flex items-center gap-1 py-1 text-sm text-purple-300 hover:underline"
 						><ArrowLeft class="size-4" /> All songs</a
 					>
@@ -538,7 +597,7 @@
 					{/if}
 				</div>
 				<form method="POST" use:enhance={submitRequest} class="overflow-y-auto">
-					<input type="hidden" name="name" value={userName} />
+					<input type="hidden" name="name" value={kiosk ? '' : userName} />
 					{#each playlist.songs as song (song.id)}
 						<div class="flex items-center border-b border-gray-800/50 px-4 py-3">
 							<div class="min-w-0 flex-1 wrap-anywhere">
@@ -588,7 +647,7 @@
 							</button>
 						{/if}
 					</div>
-					{#if !data.readonly || data.featuredLists.length}
+					{#if canSave || data.featuredLists.length}
 						<details class="group relative shrink-0" bind:this={playlistMenu}>
 							<summary
 								aria-label="Playlists"
@@ -602,7 +661,7 @@
 								aria-label="Playlists"
 								class="absolute top-full right-0 z-20 mt-2 max-h-[50dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-lg border border-gray-700 bg-gray-900 text-sm shadow-xl shadow-black/50"
 							>
-								{#if !data.readonly}
+								{#if canSave}
 									<a
 										href={resolve(`/event/${eventCode}?playlist=saved`)}
 										class="flex items-center gap-3 px-4 py-3 text-purple-200 hover:bg-gray-800"
@@ -616,11 +675,13 @@
 									</a>
 								{/if}
 								{#if data.featuredLists.length}
-									{#if !data.readonly}<hr class="border-gray-700" />{/if}
+									{#if canSave}<hr class="border-gray-700" />{/if}
 									<h2 class="px-4 pt-3 font-semibold text-purple-200">Featured playlists</h2>
 									{#each data.featuredLists as list (list.id)}
 										<a
-											href={resolve(`/event/${eventCode}?playlist=${list.id}`)}
+											href={resolve(
+												`/event/${eventCode}?playlist=${list.id}${kiosk ? '&kiosk=1' : ''}`
+											)}
 											class="flex items-center gap-3 px-4 py-3 hover:bg-gray-800"
 										>
 											<ListMusic class="size-5 shrink-0 text-purple-300" />
@@ -654,7 +715,7 @@
 
 			<!-- Song list -->
 			<form method="POST" use:enhance={submitRequest} bind:this={randomSongForm} class="hidden">
-				<input type="hidden" name="name" value={userName} />
+				<input type="hidden" name="name" value={kiosk ? '' : userName} />
 				<input type="hidden" name="song" value={randomSongValue} />
 				{#if randomSongSource}
 					<input type="hidden" name="randomListId" value={randomSongSource.listId} />
@@ -663,7 +724,7 @@
 			</form>
 
 			<form method="POST" use:enhance={submitRequest} class="min-h-0 flex-1 overflow-y-auto">
-				<input type="hidden" name="name" value={userName} />
+				<input type="hidden" name="name" value={kiosk ? '' : userName} />
 				{#if artistRollSource}
 					<input type="hidden" name="randomListId" value={artistRollSource.listId} />
 					<input type="hidden" name="randomListKind" value={artistRollSource.listKind} />
@@ -743,59 +804,63 @@
 				</div>
 			{/if}
 		{/if}
-		<!-- Requests Dialog -->
-		<dialog
-			bind:this={requestsDialog}
-			class="m-4 w-[calc(100vw-2rem)] max-w-md rounded-lg border border-gray-700 bg-gray-900 p-4 backdrop:bg-black/50 sm:m-auto sm:w-full sm:p-6"
-		>
-			<div class="mb-4 flex items-center justify-between">
-				<h2 class="text-lg font-semibold">Your Requests</h2>
-				<button
-					onclick={closeRequestsDialog}
-					class="p-1 text-gray-400 hover:text-gray-200"
-					aria-label="Close dialog"
-				>
-					<svg
-						xmlns="http://www.w3.org/2000/svg"
-						fill="none"
-						viewBox="0 0 24 24"
-						stroke-width="1.5"
-						stroke="currentColor"
-						class="size-6"
+		{#if kiosk}
+			<KioskPrompt bind:this={kioskPrompt} />
+		{:else}
+			<!-- Requests Dialog -->
+			<dialog
+				bind:this={requestsDialog}
+				class="m-4 w-[calc(100vw-2rem)] max-w-md rounded-lg border border-gray-700 bg-gray-900 p-4 backdrop:bg-black/50 sm:m-auto sm:w-full sm:p-6"
+			>
+				<div class="mb-4 flex items-center justify-between">
+					<h2 class="text-lg font-semibold">Your Requests</h2>
+					<button
+						onclick={closeRequestsDialog}
+						class="p-1 text-gray-400 hover:text-gray-200"
+						aria-label="Close dialog"
 					>
-						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-					</svg>
-				</button>
-			</div>
-
-			{#if data.requests.length === 0}
-				<p class="text-gray-400">No requests yet</p>
-			{:else}
-				<div class="max-h-80 space-y-3 overflow-y-auto">
-					{#each data.requests as request (request.id)}
-						<div class="rounded-lg bg-gray-800 p-3">
-							<div class="font-medium">{request.title}</div>
-							<div class="text-sm text-gray-400">{request.artist}</div>
-							<div class="mt-1 text-xs text-gray-500">
-								Requested at {formatTime(request.createdAt)}
-								{#if waits}<span class="text-purple-300">
-										· {waits[request.id] ?? 'Removed'}</span
-									>{/if}
-							</div>
-						</div>
-					{/each}
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke-width="1.5"
+							stroke="currentColor"
+							class="size-6"
+						>
+							<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+						</svg>
+					</button>
 				</div>
-			{/if}
 
-			<div class="mt-4 flex justify-end">
-				<button
-					onclick={closeRequestsDialog}
-					class="rounded bg-gray-700 px-4 py-2 text-sm hover:bg-gray-600"
-				>
-					Close
-				</button>
-			</div>
-		</dialog>
+				{#if data.requests.length === 0}
+					<p class="text-gray-400">No requests yet</p>
+				{:else}
+					<div class="max-h-80 space-y-3 overflow-y-auto">
+						{#each data.requests as request (request.id)}
+							<div class="rounded-lg bg-gray-800 p-3">
+								<div class="font-medium">{request.title}</div>
+								<div class="text-sm text-gray-400">{request.artist}</div>
+								<div class="mt-1 text-xs text-gray-500">
+									Requested at {formatTime(request.createdAt)}
+									{#if waits}<span class="text-purple-300">
+											· {waits[request.id] ?? 'Removed'}</span
+										>{/if}
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+
+				<div class="mt-4 flex justify-end">
+					<button
+						onclick={closeRequestsDialog}
+						class="rounded bg-gray-700 px-4 py-2 text-sm hover:bg-gray-600"
+					>
+						Close
+					</button>
+				</div>
+			</dialog>
+		{/if}
 
 		{#if activePickerList}
 			<RandomPickerDialog

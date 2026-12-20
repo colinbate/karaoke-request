@@ -165,6 +165,13 @@
 					</form>
 
 					<a
+						href={resolve(`/event/${event.venueCode ?? event.code}?kiosk=1`)}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="rounded bg-purple-950 px-3 py-1 text-sm text-purple-200 hover:bg-purple-900"
+						>Kiosk ↗</a
+					>
+					<a
 						href={resolve(`/admin/${event.code}`)}
 						class="rounded bg-gray-700 px-3 py-1 text-sm hover:bg-gray-600"
 					>
